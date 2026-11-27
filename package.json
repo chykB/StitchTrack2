@@ -1,0 +1,61 @@
+{
+  "name": "stitchtrack",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
+  "scripts": {
+    "dev": "next dev --hostname localhost --port 3000",
+    "start": "next start --hostname localhost --port 3000",
+    "lint": "eslint . --max-warnings=0",
+    "test:e2e": "playwright test",
+    "postinstall": "npm run db:generate",
+    "build": "npm run db:generate && next build",
+    "typecheck": "npm run db:generate && next typegen && tsc --noEmit",
+    "test:unit": "node --import ./scripts/load-test-env.mjs --test tests/unit/*.test.ts",
+    "test": "npm run test:unit && node --test tests/smoke/*.test.mjs",
+    "test:db": "node --import ./scripts/load-test-env.mjs tests/integration/database.test.ts",
+    "db:validate": "prisma validate",
+    "db:generate": "prisma generate",
+    "db:migration:prepare": "prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script --output prisma/migrations/20261127000000_identity_business/migration.sql",
+    "db:migration:check": "node scripts/check-initial-migration.mjs",
+    "db:migrate:dev": "prisma migrate deploy",
+    "db:migrate:test": "node --import ./scripts/load-test-env.mjs scripts/migrate-test.ts",
+    "check": "npm run db:validate && npm run db:migration:check && npm run lint && npm run typecheck && npm run build && npm test && npm run test:e2e",
+    "db:migrate:staging": "node scripts/migrate-staging.ts",
+    "db:check:staging": "node scripts/check-staging.ts"
+  },
+  "dependencies": {
+    "@next/env": "16.4.6",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@vercel/functions": "3.11.4",
+    "next": "16.4.6",
+    "pg": "8.16.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.10.1",
+    "@types/pg": "8.16.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.1",
+    "eslint-config-next": "16.4.6",
+    "prisma": "7.10.1",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true
+  },
+  "type": "module"
+}

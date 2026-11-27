@@ -1,0 +1,38 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light;
+  scroll-padding-top: 1.5rem;
+}
+
+body {
+  margin: 0;
+  background: var(--stitchtrack-color-background);
+  color: var(--stitchtrack-color-on-background);
+  font-family: var(--font-dm-sans), sans-serif;
+  font-size: var(--stitchtrack-type-body-medium-font-size);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.25em;
+}
+
+a:focus-visible,
+[tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--stitchtrack-color-primary);
+  outline-offset: 5px;
+}
+
+::selection {
+  background: var(--stitchtrack-color-primary-container);
+  color: var(--stitchtrack-color-on-primary-container);
+}
