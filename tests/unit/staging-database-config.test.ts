@@ -14,7 +14,17 @@ const environment = {
 
 test("Vercel runtime uses the pooler and Prisma CLI uses the matching direct endpoint", () => {
   assert.equal(getDatabaseUrl(environment), environment.DATABASE_URL);
-  assert.equal(getPrismaDatabaseUrl(environment), environment.DATABASE_URL_UNPOOLED);
+  const native = new URL(getPrismaDatabaseUrl(environment));
+  const original = new URL(environment.DATABASE_URL_UNPOOLED);
+  assert.equal(native.hostname, original.hostname);
+  assert.equal(native.pathname, original.pathname);
+  assert.equal(native.username, original.username);
+  assert.equal(native.password, original.password);
+  assert.deepEqual(Object.fromEntries(native.searchParams), {
+    sslmode: "require", sslaccept: "strict", channel_binding: "require", connect_timeout: "30",
+  });
+  assert.equal(original.searchParams.get("sslmode"), "verify-full");
+  assert.equal(getStagingDatabaseUrls(environment).direct, environment.DATABASE_URL_UNPOOLED);
   assert.equal(getStagingDatabaseUrls(environment).host, host);
 });
 
@@ -48,6 +58,9 @@ const rejected = [
   { name: "query database override", patch: { DATABASE_URL_UNPOOLED: environment.DATABASE_URL_UNPOOLED + "&dbname=stitchtrack" } },
   { name: "query role override", patch: { DATABASE_URL: environment.DATABASE_URL + "&user=other" } },
   { name: "duplicate TLS option", patch: { DATABASE_URL: environment.DATABASE_URL + "&sslmode=disable" } },
+  { name: "caller-supplied native TLS override", patch: { DATABASE_URL_UNPOOLED: environment.DATABASE_URL_UNPOOLED + "&sslaccept=accept_invalid_certs" } },
+  { name: "caller-supplied timeout override", patch: { DATABASE_URL_UNPOOLED: environment.DATABASE_URL_UNPOOLED + "&connect_timeout=0" } },
+  { name: "unenforced native TLS input", patch: { DATABASE_URL_UNPOOLED: environment.DATABASE_URL_UNPOOLED.replace("verify-full", "require") } },
   { name: "private schema", patch: { DATABASE_URL: environment.DATABASE_URL + "&schema=private" } },
 ];
 for (const { name, patch } of rejected) {
@@ -61,7 +74,7 @@ for (const { name, patch } of rejected) {
 }
 
 test("staging shell validation applies even outside Vercel", () => {
-  assert.equal(getPrismaDatabaseUrl({ ...environment, VERCEL: undefined }), environment.DATABASE_URL_UNPOOLED);
+  assert.equal(getPrismaDatabaseUrl({ ...environment, VERCEL: undefined }), getPrismaDatabaseUrl(environment));
   assert.throws(() => getPrismaDatabaseUrl({ STAGING_DATABASE_HOST: host, DATABASE_URL: "postgresql://local:secret@localhost:5432/dev" }));
 });
 
@@ -82,3 +95,16 @@ for (const args of [[], ["--allow-write"], ["--allow-write", "--host", "ep-wrong
     assert.doesNotMatch(result.stdout + result.stderr, /synthetic-secret|ECONNREFUSED|ENOTFOUND/);
   });
 }
+
+
+test("native conversion preserves public schema and leaves supplied environment unchanged", () => {
+  const input = Object.freeze({ ...environment,
+    DATABASE_URL_UNPOOLED: environment.DATABASE_URL_UNPOOLED + "&channel_binding=require&schema=public",
+  });
+  const before = JSON.stringify(input);
+  const native = new URL(getPrismaDatabaseUrl(input));
+  assert.equal(native.searchParams.get("schema"), "public");
+  assert.equal(native.searchParams.getAll("channel_binding").length, 1);
+  assert.equal(native.searchParams.get("connect_timeout"), "30");
+  assert.equal(JSON.stringify(input), before);
+});

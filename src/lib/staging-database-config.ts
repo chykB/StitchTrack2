@@ -44,7 +44,12 @@ export function getStagingDatabaseUrls(environment: Environment): {
 }
 
 export function getPrismaDatabaseUrl(environment: Environment = process.env): string {
-  return isStagingEnvironment(environment)
-    ? getStagingDatabaseUrls(environment).direct
-    : environment.DATABASE_URL ?? "";
+  if (!isStagingEnvironment(environment)) return environment.DATABASE_URL ?? "";
+  // Validate the original targets first. Native Prisma and pg use different TLS options.
+  const url = new URL(getStagingDatabaseUrls(environment).direct);
+  url.searchParams.set("sslmode", "require");
+  url.searchParams.set("sslaccept", "strict");
+  url.searchParams.set("channel_binding", "require");
+  url.searchParams.set("connect_timeout", "30");
+  return url.href;
 }

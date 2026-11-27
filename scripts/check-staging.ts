@@ -1,12 +1,13 @@
 import "./load-env.mjs";
 import { getStagingDatabaseUrls } from "../src/lib/staging-database-config.ts";
+import { getPostgresPoolConfig } from "../src/lib/postgres-pool-config.ts";
 
 let disconnect: (() => Promise<void>) | undefined;
 try {
   const target = getStagingDatabaseUrls(process.env);
   const { PrismaPg } = await import("@prisma/adapter-pg");
   const { PrismaClient } = await import("../src/generated/prisma/client.ts");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.pooled, max: 1, connectionTimeoutMillis: 10_000 }) });
+  const client = new PrismaClient({ adapter: new PrismaPg(getPostgresPoolConfig({ connectionString: target.pooled, max: 1, connectionTimeoutMillis: 10_000 })) });
   disconnect = () => client.$disconnect();
   const rows = await client.$queryRaw<Array<{ database: string; business_exists: boolean }>>
     `SELECT current_database() AS database, to_regclass('public."Business"') IS NOT NULL AS business_exists`;

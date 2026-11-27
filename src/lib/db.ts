@@ -4,6 +4,7 @@ import { attachDatabasePool } from "@vercel/functions";
 import { Pool } from "pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getDatabaseUrl } from "./database-config";
+import { getPostgresPoolConfig } from "./postgres-pool-config";
 
 const databaseGlobal = globalThis as typeof globalThis & {
   stitchtrackDatabase?: PrismaClient;
@@ -13,7 +14,7 @@ const databaseGlobal = globalThis as typeof globalThis & {
 export function getDatabase(): PrismaClient {
   const connectionString = getDatabaseUrl();
   if (!databaseGlobal.stitchtrackDatabase) {
-    const pool = new Pool({ connectionString, max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000 });
+    const pool = new Pool(getPostgresPoolConfig({ connectionString, max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000 }));
     if (process.env.VERCEL === "1") attachDatabasePool(pool);
     databaseGlobal.stitchtrackDatabase = new PrismaClient({
       adapter: new PrismaPg(pool, { disposeExternalPool: true }),

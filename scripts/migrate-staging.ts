@@ -2,6 +2,7 @@ import "./load-env.mjs";
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
 import { getStagingDatabaseUrls } from "../src/lib/staging-database-config.ts";
+import { summarizePrismaFailure } from "./prisma-failure.ts";
 
 try {
   const { values } = parseArgs({
@@ -18,7 +19,8 @@ try {
     stdio: "pipe", encoding: "utf8",
   });
   if (result.error || result.status !== 0) {
-    console.error("Staging migration failed. Review the approved target and migration state; provider diagnostics are withheld to protect credentials.");
+    console.error("Staging migration failed:", JSON.stringify(summarizePrismaFailure(result)));
+    console.error("Review the approved target and migration state. Raw provider diagnostics are withheld.");
     process.exitCode = 1;
   } else {
     console.log("Prepared migrations applied to the approved staging database.");

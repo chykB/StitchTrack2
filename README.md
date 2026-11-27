@@ -70,7 +70,8 @@ repository's checks. This baseline does not establish production readiness.
    The pooled hostname contains `-pooler`; the direct hostname does not.
 4. Use `sslmode=verify-full` in both URLs. Keep an optional `channel_binding=require`
    and `schema=public`; remove other connection options. URL-encode special password
-   characters. The driver config sets timeouts, rather than URL override parameters.
+   characters. Keep these stored URLs in this form: the native Prisma engine URL
+   is derived in memory after target validation, as described below.
 5. Record the exact direct endpoint hostname as `STAGING_DATABASE_HOST`. Verify in
    the console that it belongs to the **new** project before approving it. The guard
    checks the hostname, database name, TLS, URL options, and paired endpoints; it
@@ -103,6 +104,7 @@ See [Neon pooling](https://neon.com/docs/connect/connection-pooling) and
 | `STAGING_DATABASE_HOST` | Exact direct Neon hostname, no protocol/path/port | Unset |
 | `TEST_DATABASE_URL` | **Do not set** | Existing isolated local test URL |
 | `VERCEL` | Vercel-provided `1`; ensure system environment variables are exposed | Unset |
+| `STITCHTRACK_DB_IPV4` | Leave unset by default; not required by this Vercel baseline | Optional shell-scoped `1` for affected network environments |
 
 All database variables are server-only; never use a `NEXT_PUBLIC_` prefix. No auth,
 SMTP, Cloudinary, Paystack, or cron secrets are required yet. Future tasks will
@@ -128,6 +130,55 @@ helper attaches pool cleanup before suspension; local development does not use t
 hook. See [Vercel pool guidance](https://vercel.com/kb/guide/connection-pooling-with-functions)
 and [Prisma Vercel deployment](https://www.prisma.io/docs/orm/v7/prisma-client/deployment/serverless/deploy-to-vercel).
 
+### PostgreSQL connectivity configuration
+
+The shared pool configuration keeps the application's pooled URL at
+`sslmode=verify-full`. The original Neon hostname remains the TLS server name;
+certificate and hostname verification are not disabled. Both the application and
+`db:check:staging` use this configuration. Their connection limits remain three
+and one respectively, with a 10-second connection timeout; the application also
+retains its 5-second idle timeout and Vercel pool cleanup.
+
+For networks requiring explicit IPv4, opt in for the command only:
+
+```sh
+STITCHTRACK_DB_IPV4=1 npm run db:check:staging
+# If the local application also needs the workaround:
+STITCHTRACK_DB_IPV4=1 npm run dev
+```
+
+Only the exact value `1` enables the pg stream factory, which uses
+`family: 4` and `autoSelectFamily: false` at socket connection time. It still
+resolves the hostname; no IP address is stored. Top-level pg pool family options
+are insufficient in pg 8.16.3. Leave the flag unset on Vercel unless separately
+needed and approved. No global Node, OS, DNS, WSL, or certificate-store changes are
+made. Default local development and test database URLs remain unchanged.
+
+The pg pools set `enableChannelBinding: true` to negotiate SCRAM-SHA-256-PLUS when
+offered. This is **not strict channel-binding enforcement** in pinned pg 8.16.3;
+the URL's `channel_binding=require` does not by itself enforce it in pg. See
+[node-postgres SSL/channel binding](https://node-postgres.com/features/ssl).
+
+Prisma migrations use a separate native engine. After validating both original
+staging URLs, `getPrismaDatabaseUrl` derives the direct URL in memory with:
+
+```text
+sslmode=require&sslaccept=strict&channel_binding=require&connect_timeout=30
+```
+
+This is the native engine's supported strict TLS configuration; it retains the
+original host, credentials, database, and optional public schema. The engine does
+not interpret `verify-full` like pg does. Neither stored URL nor the private
+`.env` is rewritten. Do not manually add native-only options to the stored URLs;
+the target validator rejects them. The pg IPv4 flag does not affect this native
+engine. See the [pinned engine URL parser](https://github.com/prisma/prisma-engines/blob/d1b3f377ca835d73fd50954a5e22128b9ebdd6b8/quaint/src/connector/postgres/url.rs).
+
+The developer's read-only diagnostic with corrected native settings connected
+successfully and reported one pending migration in approximately 15.7 seconds.
+The exact cause of the original P1001 has **not** been isolated: TLS settings,
+timeout, and environment effects were not independently varied. This result does
+not establish that a migration has been applied or that Vercel-to-Neon access works.
+
 ### 3. Apply staging migrations separately (authorization required)
 
 Run from this checkout in a trusted **Bash/WSL terminal** after reviewing the SQL in
@@ -150,20 +201,25 @@ chat, screenshots, or logs. Do not enable shell tracing (`set -x`).
 
   # AUTHORIZED HOSTED READ: Prisma connects through the pooler and checks the
   # actual database identity and presence of the Business table; no data writes.
-  npm run db:check:staging
+  STITCHTRACK_DB_IPV4=1 npm run db:check:staging
 )
 ```
 
 The staging migration command fails before invoking Prisma unless both URLs pass
 validation and `--allow-write --host` matches the approved new host. Prisma 7 reads
-the direct URL from `prisma.config.ts`; no `directUrl` field is added to the schema.
+the derived direct URL from `prisma.config.ts`; no `directUrl` field is added to the schema.
+The verification command above opts into IPv4 for the affected local network only.
+On a network that does not need it, omit `STITCHTRACK_DB_IPV4=1`.
 A local command without staging settings continues using its existing local URL.
 Never use `db:migrate:dev`, `db:migrate:test`, `migrate dev`, or `db push` for staging.
 Migrations are intentionally excluded from Vercel install/build hooks. A failed
 migration requires developer review; do not reset the database or regenerate the
-initial migration to bypass a failure. If provider diagnostics are needed, inspect
-migration records in the Neon console privately; scripts suppress connection errors
-that could contain credentials.
+initial migration to bypass a failure. Failures report only allowlisted Prisma codes
+and fixed categories (for example, `connection`, `tls`, `failed_migrations`, or
+`configuration`); unknown errors are labeled `unclassified_failure`. Raw provider
+diagnostics, URLs, migration names, and credentials are not printed. Review migration
+records in the Neon console privately if more context is needed. A failure report
+does not prove whether a migration partially applied: review its state before retrying.
 
 ### 4. Verify the hosted deployment (pending)
 
