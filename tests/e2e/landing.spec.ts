@@ -7,7 +7,7 @@ test("landing page renders with tokens, loaded DM Sans, and no overflow", async 
   await expect(page).toHaveTitle("StitchTrack | Every detail, beautifully together");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Every detail,\s*beautifully together\./);
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-  await expect(page.getByText("accounts and order management", { exact: false })).toBeVisible();
+  await expect(page.getByText("order management is not available yet", { exact: false })).toBeVisible();
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 252, 252)");
   await page.evaluate(() => document.fonts.ready);
   const font = await page.evaluate(() => ({

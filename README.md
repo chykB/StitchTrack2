@@ -2,8 +2,9 @@
 
 One Next.js App Router application for a personal, non-commercial portfolio demonstration.
 Use synthetic data and, when billing is implemented, Paystack **TEST** credentials only.
-The landing page, database foundation, and deployment baseline are prepared. Authentication,
-billing, webhooks, and reminders are not implemented.
+The landing page, database foundation, deployment baseline, and tailor authentication
+implementation are prepared. Task 04 database-backed and real-email verification remain
+developer-controlled. Business onboarding, billing, webhooks, and reminders are not implemented.
 
 ## Local development
 
@@ -35,7 +36,7 @@ npm run test:e2e
 ```
 
 `npm run check` runs the same sequence. Prisma validation, generation, and the
-initial migration comparison are offline. Default tests never query a database;
+migration comparisons are offline. Default tests never query a database;
 `npm run test:db` is a separate, guarded, explicitly authorized writing test.
 Builds regenerate Prisma Client and download DM Sans. No install/build command
 applies migrations. Commit `package-lock.json` and use `npm ci`.
@@ -106,9 +107,9 @@ See [Neon pooling](https://neon.com/docs/connect/connection-pooling) and
 | `VERCEL` | Vercel-provided `1`; ensure system environment variables are exposed | Unset |
 | `STITCHTRACK_DB_IPV4` | Leave unset by default; not required by this Vercel baseline | Optional shell-scoped `1` for affected network environments |
 
-All database variables are server-only; never use a `NEXT_PUBLIC_` prefix. No auth,
-SMTP, Cloudinary, Paystack, or cron secrets are required yet. Future tasks will
-introduce their documented server secrets; use only Paystack test keys in this project.
+All database variables are server-only; never use a `NEXT_PUBLIC_` prefix. Task 04 also
+requires the authentication and SMTP variables below. Cloudinary, Paystack, and cron
+secrets remain outside this task; use only Paystack test keys when billing is implemented.
 Do not manually set `NODE_ENV`. Configure secrets before deploying and redeploy after
 any change. Environment variable edits do not update already deployed functions.
 
@@ -176,8 +177,10 @@ engine. See the [pinned engine URL parser](https://github.com/prisma/prisma-engi
 The developer's read-only diagnostic with corrected native settings connected
 successfully and reported one pending migration in approximately 15.7 seconds.
 The exact cause of the original P1001 has **not** been isolated: TLS settings,
-timeout, and environment effects were not independently varied. This result does
-not establish that a migration has been applied or that Vercel-to-Neon access works.
+timeout, and environment effects were not independently varied. This result did
+not establish migration application or Vercel-to-Neon access. The developer subsequently
+confirmed that the initial migration was applied, pooled connectivity was verified, and
+the foundation was deployed. Vercel-to-Neon authentication runtime verification is still pending.
 
 ### 3. Apply staging migrations separately (authorization required)
 
@@ -281,3 +284,196 @@ Task 03 is prepared and locally verifiable; managed HTTPS, actual deployed Prism
 bundling/runtime behavior, hosted database access, and Vercel-to-Neon connectivity
 must not be marked verified until developer-controlled deployment checks succeed.
 Follow `AGENTS.md`. The previous StitchTrack project remains untouched.
+
+## Task 04: tailor authentication
+
+Routes share one persistent layout at /auth/[view]: login, signup, verify-email,
+forgot-password, reset-password, terms, and privacy. /auth redirects to login;
+unknown views return 404. /workspace is a protected authentication checkpoint with
+name editing, verified email status, password recovery, and current-session logout.
+It is not the Task 05 dashboard or business setup.
+
+### Configuration and email delivery (developer controlled)
+
+Add the following to the existing private .env yourself; do not create another local
+environment file. Add hosted equivalents in the dedicated Vercel project's Production
+scope. Never expose them through NEXT_PUBLIC_ or commit them.
+
+| Variable | Local | Vercel |
+| --- | --- | --- |
+| BETTER_AUTH_URL | http://localhost:3000 | Stable HTTPS application origin, without a path |
+| BETTER_AUTH_SECRET | Independently generated random secret, at least 32 characters | A different random secret, at least 32 characters |
+| SMTP_HOST | smtp.gmail.com | smtp.gmail.com |
+| SMTP_PORT | 465 | 465 |
+| SMTP_SECURE | true | true |
+| SMTP_USER | Gmail mailbox you control | Approved demonstration sender mailbox |
+| SMTP_APP_PASSWORD | Gmail App Password | Sender's Gmail App Password |
+| SMTP_FROM | StitchTrack followed by your actual sender address in angle brackets | Same approved sender identity |
+
+Generate a secret privately, for example with openssl rand -base64 48; do not paste
+its output into shared logs or chat. Keep it stable across application instances.
+Secret rotation invalidates signed cookies and outstanding OTPs.
+
+For Gmail, enable Google 2-Step Verification, create an App Password under the Google
+account's Security settings, and use that password instead of the account login password.
+If App Passwords are unavailable under the account's policy, resolve that with the account
+owner; do not disable TLS or weaken account security. Use the authenticated mailbox as the
+sender unless an alias is approved by Gmail. See [Google App Passwords](https://support.google.com/accounts/answer/185833)
+and [Nodemailer's Gmail guidance](https://nodemailer.com/guides/using-gmail).
+
+The transport uses implicit TLS on 465 with certificate verification enabled. Templates
+support verification and recovery. Next.js after() schedules delivery after the request and
+outside database transactions. Failure logs contain only auth_email_delivery_failed;
+they never include SMTP exceptions, recipients, codes, or tokens. Generic responses do
+not reveal whether an email/account exists or whether delivery succeeded. An unverified
+account can request a new code after the cooldown. Real sending requires developer
+authorization; automated tests always inject or preload mocked SMTP.
+
+### Authentication behavior and security
+
+Better Auth 1.7.28 owns credentials, sessions, verification, reset-token consumption,
+and database-backed IP limiting. Its Prisma adapter has transactions enabled.
+@node-rs/argon2 2.2.2 hashes passwords with Argon2id v1.3, 65536 KiB memory, three passes,
+one lane, and independently generated salts. Passwords are 12-128 characters.
+
+Email verification uses six-character numeric strings, including leading zeros, a
+five-minute expiry, three invalid attempts, and atomic consumption. OTP values use
+Better Auth's supported custom hash option with a secret-keyed HMAC; verification
+identifiers, including reset tokens, are hashed using the supported storeIdentifier
+option. A small conditional-update limiter adds per-email limits and a shared 60-second
+signup/resend cooldown to the library's RateLimit table. Keys contain HMACs, not email
+addresses. Database uniqueness and conditional increments protect concurrent requests.
+The library prunes expired counters when rate-limit windows reset; no worker was added.
+
+| Operation | Per email | Per trusted IP / 60 seconds |
+| --- | --- | --- |
+| Signup / verification resend | Shared 5 requests/hour and 1/60 seconds | 5 each |
+| Verify email | 10 requests/5 minutes, plus 3 incorrect attempts per code | 10 |
+| Login | 5 attempts/15 minutes | 10 |
+| Request password recovery | 5/hour and 1/60 seconds | 5 |
+| Reset password | Single-use token, 15-minute validity | 5 |
+| Update name / logout | Requires the applicable session | 10 each |
+
+These limits count requests, including failed requests. They are routine initial security
+settings, not subscription or commercial policies. On Vercel only the provider-set
+x-vercel-forwarded-for header is trusted. Local HTTP binds to localhost; local requests
+share the loopback bucket, and client-supplied forwarding headers cannot evade it.
+See [Vercel request headers](https://vercel.com/docs/headers/request-headers).
+
+Sessions last exactly seven days, with refresh and cookie caching disabled. Cookies are
+HttpOnly, SameSite=Lax, and Secure on HTTPS. Verification does not sign a user in.
+Unverified users cannot establish sessions or access the protected checkpoint. Logout
+revokes the current session; password reset consumes its token and updates the password
+and revokes all sessions transactionally. Recovery messages are sent only to verified
+accounts. Reset links put the token in the URL fragment, not a server-visible query/path;
+the page removes the fragment after hydration and submits the token only in a POST body.
+Refreshing after removal requires reopening the email link. Authentication pages use a
+no-referrer policy. Passwords and OTPs never appear in URLs.
+
+Only Task 04 endpoints are exposed. Requests require same-origin JSON, bounded bodies,
+and server validation. Arbitrary redirects, client OTP sign-in, email changes, deletion,
+and other out-of-scope Better Auth endpoints are not exposed. API responses omit session
+tokens, raw user objects, and provider diagnostics. Account settings cannot rewrite Terms
+evidence. Simulated Terms and Privacy pages are public; signup records the server's
+version demo-2026-11-27 and acceptance timestamp. These policies are not approved for a
+commercial launch. Use synthetic profile/business/customer data and an inbox you control.
+
+Supported configuration was checked against the installed source and official docs:
+[Email OTP](https://better-auth.com/docs/plugins/email-otp),
+[email/password](https://better-auth.com/docs/authentication/email-password),
+[sessions](https://better-auth.com/docs/concepts/session-management), and
+[rate limits](https://better-auth.com/docs/concepts/rate-limit).
+
+### Schema and migration steps (writes require authorization)
+
+The new migration is prisma/migrations/20261128000000_tailor_authentication/migration.sql.
+It adds nullable User.termsVersion and User.termsAcceptedAt and the RateLimit table.
+Existing users are not assigned fabricated acceptance evidence and cannot establish
+new tailor sessions without it. The initial migration is unchanged. The frozen Task 02
+schema in prisma/baselines/task02.prisma allows both migration diffs to be verified
+without a database. npm run db:migration:prepare now generates only the new Task 04 diff;
+do not regenerate the applied initial migration.
+
+After reviewing the SQL, with explicit permission to write to each local database:
+
+~~~sh
+npm run db:validate
+npm run db:migration:check
+npm run db:migrate:dev
+npm run db:migrate:test -- --allow-write --database stitchtrack_mvp_test
+~~~
+
+Replace stitchtrack_mvp_test with the exact approved test database name from the existing
+local configuration. The original role/isolation requirements in docs/database-foundation.md
+still apply. Do not use migrate dev, db push, a reset, or the previous project's databases.
+
+For Neon, use the existing **Apply staging migrations separately** subshell above with
+the approved current endpoint and both strict-TLS URLs. Its write command is:
+
+~~~sh
+npm run db:migrate:staging -- --allow-write --host "$STAGING_DATABASE_HOST"
+STITCHTRACK_DB_IPV4=1 npm run db:check:staging
+~~~
+
+The initial migration is already applied according to developer confirmation; review
+and apply only pending committed migrations. Do not put hosted URLs into the local .env.
+
+### Verification commands and boundaries
+
+Offline checks, requiring no database or SMTP connection:
+
+~~~sh
+npm run db:validate
+npm run db:migration:check
+npm run lint
+npm run typecheck
+npm run build
+npm test
+npm run test:e2e
+~~~
+
+Unit tests run the actual Better Auth handlers against its memory adapter with mocked
+email. They cover Terms, hashing, OTP policy, session/recovery behavior, rate limits, and
+invalid requests. Browser tests cover desktop/mobile navigation, direct URLs, refresh,
+layout persistence, loading/errors, and reset-fragment handling with intercepted requests.
+They do not prove PostgreSQL transaction isolation, Gmail delivery, or hosted runtime access.
+
+After applying migrations to the approved isolated test database, explicitly authorize:
+
+~~~sh
+npm run test:auth:db -- --allow-write --database stitchtrack_mvp_test
+npm run test:auth:e2e -- --allow-write --database stitchtrack_mvp_test
+~~~
+
+Both refuse missing approval, hosted settings, mismatched database/role names, privileged
+roles, or a test role with development-database CONNECT access. They verify the actual
+server identity before fixture writes. Integration tests check concurrent initial limiter
+inserts, OTP replay, reset-token consumption, committed persistence, and session revocation.
+Run suites serially; cooldown counters remain until the library prunes expired rows.
+
+The database browser launcher starts this same Next.js application on localhost:3000,
+with process-only test URL/auth settings. Leave port 3000 free. A test-only Node preload
+mocks Nodemailer; there is no public inbox/debug route or application mock switch. Synthetic
+messages are encrypted in a temporary mailbox using a per-run key, read by the test runner,
+and removed afterward. Browser traces/screenshots are disabled for this writing suite.
+Only randomly identified synthetic users are cleaned up; no reset/truncate is used.
+No private environment file is edited. The guarded browser suite requires Playwright's
+Chromium installation and remains unverified until the developer runs it.
+
+### Staging authentication acceptance (pending)
+
+1. Authorize and apply the new migration; configure the auth/Gmail settings on the stable
+   Vercel origin, then authorize deployment of the reviewed commit. Builds never migrate.
+2. Explicitly authorize real demonstration email delivery. Register synthetic details with
+   an inbox you control, accept the demo Terms, and confirm delivery of the six-digit code.
+3. Verify the email and sign in. Reaching /workspace through the deployed app is the first
+   Task 04 Vercel-to-Neon runtime connectivity check; health and the local pooler check are
+   not substitutes. Confirm the Terms version/time privately in Neon without copying secrets.
+4. Verify name updates, logout, and denied anonymous/unverified access. Use a second browser
+   session, complete recovery, and confirm both old sessions are revoked and the reset link
+   cannot be reused. Check cooldown/invalid-code states with synthetic accounts.
+5. Confirm Secure/HttpOnly/SameSite cookie attributes, the seven-day server expiry, safe
+   errors, and no secrets in logs. Do not enable request-body logging or capture reset links.
+
+Task 04 remains partially verified until the guarded database/browser suites, Gmail delivery,
+and the deployed authentication workflow have actually passed. Task 05 has not been started.

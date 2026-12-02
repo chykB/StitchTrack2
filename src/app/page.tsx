@@ -1,3 +1,4 @@
+import Link from "next/link";
 import styles from "./page.module.css";
 
 export default function Home() {
@@ -13,6 +14,7 @@ export default function Home() {
         <nav aria-label="Main navigation" className={styles.navigation}>
           <a href="#vision">Our vision</a>
           <a href="#about">About</a>
+          <Link href="/auth/login">Sign in</Link>
         </nav>
       </header>
 
@@ -26,9 +28,9 @@ export default function Home() {
               to bring your tailoring work together, from the first measurement
               to the final fitting.
             </p>
-            <a className={styles.primaryLink} href="#vision">
-              Explore our vision <span aria-hidden="true">↗</span>
-            </a>
+            <Link className={styles.primaryLink} href="/auth/signup">
+              Create an account <span aria-hidden="true">↗</span>
+            </Link>
             <p className={styles.availability}>In development · A little care in every stitch.</p>
           </div>
 
@@ -72,8 +74,8 @@ export default function Home() {
           <h2 id="about-heading">Care for the craft.<br />Clarity for the business.</h2>
           <p>
             Built with independent tailors and small fashion studios in Nigeria
-            in mind. StitchTrack is in development; accounts and order management
-            are not available yet.
+            in mind. StitchTrack is in development. Try account registration in this portfolio
+            demonstration; order management is not available yet.
           </p>
         </section>
       </main>

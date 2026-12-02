@@ -1,5 +1,8 @@
 # Database foundation (M0 Task 02)
 
+This document records the Task 02 baseline. Task 04 adds Terms evidence and rate limiting;
+see README.md for the current authentication schema, separate migration, and test commands.
+
 Task 02 prepares database files and tests. Database creation, migration application,
 and persistence verification are developer-controlled and have not been executed.
 Run commands from the existing StitchTrack project using Node 24 LTS.
@@ -64,16 +67,18 @@ npm run build
 npm test
 ```
 
-The initial SQL is produced with this entirely schema-based command:
+Prepare the current un-applied migration with this entirely schema-based command:
 
 ```sh
 npm run db:migration:prepare
 ```
 
-It runs `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`
-with a file output. It does not inspect a live database, use a shadow database,
+At Task 02 this ran `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`
+with a file output. The command now compares the frozen Task 02 schema against the
+current schema and outputs only the separate Task 04 migration. It does not inspect a live database, use a shadow database,
 or apply SQL. Review the prepared SQL before applying it. The comparison command
-regenerates this initial diff in memory and compares it with the committed file.
+checks the initial diff against its frozen schema and the Task 04 diff against the current
+schema, without a database connection.
 After the initial migration is applied, preserve it; prepare separate migrations
 for future schema changes rather than rewriting the initial file.
 

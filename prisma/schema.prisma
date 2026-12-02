@@ -9,18 +9,20 @@ datasource db {
   provider = "postgresql"
 }
 
-// Better Auth's standard core models. Authentication is implemented in M1.
+// Better Auth core identity models.
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @default(now()) @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  businesses    Business[]
+  id              String     @id
+  name            String
+  email           String     @unique
+  emailVerified   Boolean    @default(false)
+  termsVersion    String?
+  termsAcceptedAt DateTime?
+  image           String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @default(now()) @updatedAt
+  sessions        Session[]
+  accounts        Account[]
+  businesses      Business[]
 }
 
 model Session {
@@ -81,4 +83,12 @@ model Business {
   updatedAt    DateTime @default(now()) @updatedAt
 
   @@index([ownerId])
+}
+
+// Better Auth database-backed IP limits and hashed per-email counters.
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
 }

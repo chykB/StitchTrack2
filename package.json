@@ -18,28 +18,35 @@
     "test:db": "node --import ./scripts/load-test-env.mjs tests/integration/database.test.ts",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
-    "db:migration:prepare": "prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script --output prisma/migrations/20261127000000_identity_business/migration.sql",
+    "db:migration:prepare": "prisma migrate diff --from-schema prisma/baselines/task02.prisma --to-schema prisma/schema.prisma --script --output prisma/migrations/20261128000000_tailor_authentication/migration.sql",
     "db:migration:check": "node scripts/check-initial-migration.mjs",
     "db:migrate:dev": "prisma migrate deploy",
     "db:migrate:test": "node --import ./scripts/load-test-env.mjs scripts/migrate-test.ts",
     "check": "npm run db:validate && npm run db:migration:check && npm run lint && npm run typecheck && npm run build && npm test && npm run test:e2e",
     "db:migrate:staging": "node scripts/migrate-staging.ts",
-    "db:check:staging": "node scripts/check-staging.ts"
+    "db:check:staging": "node scripts/check-staging.ts",
+    "test:auth:db": "node --import ./scripts/load-test-env.mjs tests/integration/auth.test.ts",
+    "test:auth:e2e": "node --import ./scripts/load-test-env.mjs scripts/test-auth-e2e.ts"
   },
   "dependencies": {
     "@next/env": "16.4.6",
+    "@node-rs/argon2": "2.2.2",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@vercel/functions": "3.11.4",
+    "better-auth": "1.7.28",
     "next": "16.4.6",
+    "nodemailer": "10.6.1",
     "pg": "8.16.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "server-only": "0.0.1"
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
     "@types/node": "24.10.1",
+    "@types/nodemailer": "8.0.2",
     "@types/pg": "8.16.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

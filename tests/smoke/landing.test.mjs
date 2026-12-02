@@ -51,7 +51,7 @@ test("production landing page is served over local HTTP", async () => {
   assert.match(html, /<title>StitchTrack \| Every detail, beautifully together<\/title>/);
   assert.match(html, /<main[^>]*id="main"/);
   assert.match(html, /aria-label="Main navigation"/);
-  assert.match(html, /accounts and order management/);
+  assert.match(html, /order management is not available yet/);
 });
 
 test("unknown routes return 404", async () => {
