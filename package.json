@@ -18,7 +18,7 @@
     "test:db": "node --import ./scripts/load-test-env.mjs tests/integration/database.test.ts",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
-    "db:migration:prepare": "prisma migrate diff --from-schema prisma/baselines/task02.prisma --to-schema prisma/schema.prisma --script --output prisma/migrations/20261128000000_tailor_authentication/migration.sql",
+    "db:migration:prepare": "prisma migrate diff --from-schema prisma/baselines/task04.prisma --to-schema prisma/schema.prisma --script --output prisma/migrations/20261202000000_single_business_owner/migration.sql",
     "db:migration:check": "node scripts/check-initial-migration.mjs",
     "db:migrate:dev": "prisma migrate deploy",
     "db:migrate:test": "node --import ./scripts/load-test-env.mjs scripts/migrate-test.ts",
@@ -26,7 +26,8 @@
     "db:migrate:staging": "node scripts/migrate-staging.ts",
     "db:check:staging": "node scripts/check-staging.ts",
     "test:auth:db": "node --import ./scripts/load-test-env.mjs tests/integration/auth.test.ts",
-    "test:auth:e2e": "node --import ./scripts/load-test-env.mjs scripts/test-auth-e2e.ts"
+    "test:auth:e2e": "node --import ./scripts/load-test-env.mjs scripts/test-auth-e2e.ts",
+    "test:business:db": "node --import ./scripts/load-test-env.mjs tests/integration/business.test.ts"
   },
   "dependencies": {
     "@next/env": "16.4.6",

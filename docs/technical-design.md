@@ -221,7 +221,9 @@ Matching email addresses or phone numbers must never grant access automatically.
 
 Authorization is enforced on every protected server operation.
 
-Tailors may access only businesses they own.
+Tailors may access only the business they own. V1 permits a maximum of one business
+per tailor account and exactly one primary owner per business. Do not introduce
+business switching or selection.
 
 Clients may access only customer records linked through verified invitations.
 
@@ -256,6 +258,10 @@ The schema should be designed and reviewed as the relevant domain is implemented
 ### Integrity Rules
 
 - Business-owned records must be scoped to the correct business.
+- Each business has a required owner foreign key; a unique owner constraint enforces
+  at most one business per tailor. Concurrent creation must rely on that constraint.
+  Repeated matching creation requests return the existing business; conflicting
+  creation requests cannot overwrite it.
 - Approved agreements retain exact measurements, pictures, prices, and delivery dates.
 - Submitted agreement versions are immutable.
 - Only one final decision is permitted per submitted version.
@@ -278,6 +284,10 @@ A business owner creates customers, orders, and individual clothing items.
 Each order belongs to one customer and may contain several clothing items.
 
 Customer records are not automatically merged based on matching contact details.
+
+Business logo upload/editing is deferred to Task 09 pending approval of its secure
+Cloudinary handling requirements. Keep the nullable logo field, omit Task 05 logo
+controls, and reject logo-related profile request fields.
 
 ### 7.2 Measurements and Images
 

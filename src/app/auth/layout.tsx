@@ -9,7 +9,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <p className={styles.note}>A personal portfolio demonstration. Synthetic data only.</p>
     </aside>
     <div className={styles.content}><a className={styles.skip} href="#auth-main">Skip to form</a>
-      <main id="auth-main" className={styles.card} tabIndex={-1}>{children}</main>
+      <main id="auth-main" className={styles.card} tabIndex={-1}>
+        <noscript><p className={styles.status}>JavaScript is required to submit account forms securely. Enable JavaScript, then reload this page.</p></noscript>
+        {children}
+      </main>
       <nav className={styles.footer} aria-label="Authentication policies"><Link href="/auth/terms">Platform Terms</Link><Link href="/auth/privacy">Privacy Notice</Link><Link href="/">Home</Link></nav>
     </div>
   </div>;

@@ -4,6 +4,7 @@ export default defineConfig({
   testDir: "./tests/e2e",
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
+  timeout: 60_000,
   reporter: "list",
   use: {
     baseURL: "http://localhost:3000",

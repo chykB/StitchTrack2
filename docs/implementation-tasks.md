@@ -161,7 +161,8 @@ After each task, the coding agent must report:
 **Implement:**
 
 - Business profile creation and editing.
-- One primary owner per business.
+- Exactly one primary owner per business and at most one business per tailor account,
+  enforced by a database uniqueness constraint. No business selection or switching.
 - Reusable server-side authorization checks.
 - Protected tailor dashboard shell.
 - Business settings and subscription-setup entry point.
@@ -169,7 +170,11 @@ After each task, the coding agent must report:
 **Acceptance criteria:**
 
 - Verified tailor creates a business and reaches the correct dashboard.
-- Duplicate business creation requests are handled safely.
+- Concurrent and duplicate business creation requests cannot create a second business
+  for the same tailor or overwrite an existing profile. Matching retries return the
+  existing business; conflicting requests are rejected safely.
+- Business creation works without a logo. Logo-related request fields are rejected;
+  logo upload/editing is explicitly deferred to Task 09.
 - Unrelated users cannot access or modify the business.
 - Unsubscribed owners retain access to permitted setup and billing pages.
 - Business ownership is enforced through API requests.
@@ -237,6 +242,10 @@ After each task, the coding agent must report:
 **Dependencies:** Task 08.
 
 **Implement:** Cloudinary uploads, file validation, private image access, asset ownership, and item-level image views.
+
+**Deferred from Task 05:** Business logo upload/editing. Before implementing logos,
+approve their visibility, supported formats/size limits, ownership and replacement
+handling. Retain the existing nullable field until the secure approach is approved.
 
 **Acceptance criteria:**
 

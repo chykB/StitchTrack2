@@ -77,12 +77,10 @@ model Business {
   phone        String?
   timezone     String   @default("Africa/Lagos")
   logoUrl      String?
-  ownerId      String
+  ownerId      String   @unique
   owner        User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @default(now()) @updatedAt
-
-  @@index([ownerId])
 }
 
 // Better Auth database-backed IP limits and hashed per-email counters.

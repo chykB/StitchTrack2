@@ -3,8 +3,10 @@
 One Next.js App Router application for a personal, non-commercial portfolio demonstration.
 Use synthetic data and, when billing is implemented, Paystack **TEST** credentials only.
 The landing page, database foundation, deployment baseline, and tailor authentication
-implementation are prepared. Task 04 database-backed and real-email verification remain
-developer-controlled. Business onboarding, billing, webhooks, and reminders are not implemented.
+implementation are present. The developer confirmed Task 04 is deployed through ea269e5
+and the foundation/authentication integration tests passed. Task 05 business setup is
+implemented but only partially verified until its developer-controlled checks below pass.
+Billing, webhooks, and reminders are not implemented.
 
 ## Local development
 
@@ -272,7 +274,7 @@ real-user policies, and provider verification remain separate launch requirement
 
 ## Project layout and status
 
-- `src/app/`: landing page and minimal health Route Handler.
+- `src/app/`: landing, authentication views, protected workspace and API Route Handlers.
 - `src/lib/`: lazy database access and local/staging target validation.
 - `src/styles/`: preserved Tailored Wine design tokens and global styles.
 - `prisma/`: identity/business schema and developer-controlled migration files.
@@ -289,9 +291,9 @@ Follow `AGENTS.md`. The previous StitchTrack project remains untouched.
 
 Routes share one persistent layout at /auth/[view]: login, signup, verify-email,
 forgot-password, reset-password, terms, and privacy. /auth redirects to login;
-unknown views return 404. /workspace is a protected authentication checkpoint with
-name editing, verified email status, password recovery, and current-session logout.
-It is not the Task 05 dashboard or business setup.
+unknown views return 404. Task 05 replaces the temporary /workspace authentication
+checkpoint with business-aware routing. Name editing, verified email status, password
+recovery, and current-session logout remain available at /workspace/account.
 
 ### Configuration and email delivery (developer controlled)
 
@@ -378,6 +380,37 @@ evidence. Simulated Terms and Privacy pages are public; signup records the serve
 version demo-2026-11-27 and acceptance timestamp. These policies are not approved for a
 commercial launch. Use synthetic profile/business/customer data and an inbox you control.
 
+### Sensitive form submission defect (confirmed and corrected)
+
+Manual local testing on 2026-12-07 confirmed that submitting the login form before React
+hydration caused the browser's default GET submission. The page reloaded, authentication
+did not run, and the email and password appeared in the URL and the development server
+access log. The shared forms had no `method` or `action` and relied only on the client
+`onSubmit` handler. The same risk applied to signup, verification, code resend, password
+recovery, password reset, account settings, business setup and business settings.
+
+The correction declares `method="post"` on every sensitive form, keeps submit buttons
+disabled until hydration, and retains explicit POST as the fallback if a native
+submission still occurs. Unintended native POSTs cannot authenticate, change business
+records, or place values in URLs: the same-origin JSON API remains the only
+authentication and mutation path, and no form-encoded endpoint was added. Authentication
+pages and the protected workspace show a concise `<noscript>` notice. Authentication
+still requires JavaScript; this is fail-closed behavior, not no-JavaScript support.
+
+Regression tests cover JavaScript disabled, blocked client bundles, delayed hydration
+and pre-hydration submission by mouse and keyboard, rendered POST semantics, clean URLs
+and access-log-facing request URLs, no pre-hydration API calls, normal hydrated JSON
+submission, and existing client-navigation persistence. The guarded database browser
+suite also contains prepared protected business and account form coverage; it was not
+executed for this correction. The Task 04 deployment through `ea269e5` contains the
+defective form and remains affected until a corrected commit is deployed.
+
+**Credential rotation is required:** any real password, OTP, or personal value submitted
+through the affected forms before this correction must be treated as exposed. Rotate the
+password, revoke sessions where applicable, and clear browser history, terminal
+scrollback, and development logs that contain the submission. Do not copy the value into
+tickets, chat, issue reports, or shared logs.
+
 Supported configuration was checked against the installed source and official docs:
 [Email OTP](https://better-auth.com/docs/plugins/email-otp),
 [email/password](https://better-auth.com/docs/authentication/email-password),
@@ -456,7 +489,7 @@ with process-only test URL/auth settings. Leave port 3000 free. A test-only Node
 mocks Nodemailer; there is no public inbox/debug route or application mock switch. Synthetic
 messages are encrypted in a temporary mailbox using a per-run key, read by the test runner,
 and removed afterward. Browser traces/screenshots are disabled for this writing suite.
-Only randomly identified synthetic users are cleaned up; no reset/truncate is used.
+Only randomly identified synthetic users and their test businesses are cleaned up; no reset/truncate is used.
 No private environment file is edited. The guarded browser suite requires Playwright's
 Chromium installation and remains unverified until the developer runs it.
 
@@ -475,5 +508,219 @@ Chromium installation and remains unverified until the developer runs it.
 5. Confirm Secure/HttpOnly/SameSite cookie attributes, the seven-day server expiry, safe
    errors, and no secrets in logs. Do not enable request-body logging or capture reset links.
 
-Task 04 remains partially verified until the guarded database/browser suites, Gmail delivery,
-and the deployed authentication workflow have actually passed. Task 05 has not been started.
+The developer confirmed the foundation and guarded authentication integration tests passed
+and Task 04 was deployed through ea269e5. Do not infer Gmail delivery, browser acceptance,
+or Vercel-to-Neon runtime success from deployment alone; retain any unverified checks above.
+
+## Task 05: business setup and authorization (partially verified)
+
+Approved V1 decision: one tailor account can own at most one business; every business
+has exactly one primary owner. Business selection and switching are outside V1.
+Business creation requires a verified, unexpired Better Auth session. The server derives
+ownership from that session and checks it for every read and update. No subscription
+state is required for these setup/account routes, and no paid features are enabled.
+
+- /workspace redirects to /workspace/setup until the account owns a business, then
+  displays its dashboard shell. Returning to setup redirects existing owners back.
+- /workspace/business edits the name, contact email, optional phone and timezone.
+  Africa/Lagos is the creation default; an explicit timezone must be valid.
+- /workspace/account preserves name editing, password recovery and logout.
+- /workspace/subscription is a permitted information/entry page, before and after
+  setup. It cannot activate subscriptions or collect payments.
+
+Business logo upload/editing is explicitly deferred to Task 09, pending approval of
+secure Cloudinary logo handling. The nullable schema field is retained; Task 05 has
+no logo controls and rejects logo URLs and all other logo-related request fields.
+Business creation works without a logo. No image infrastructure was added.
+
+### Business API and concurrency
+
+GET /api/business returns the current owner's profile or null. POST /api/business
+accepts name, contactEmail, optional phone and optional timezone. GET and PATCH
+/api/business/[businessId] are scoped to the session owner. PATCH accepts the complete
+editable profile (name, contactEmail, timezone, optional phone); it cannot transfer
+ownership. Unknown fields, including ownerId, id, businessId and logoUrl, are rejected.
+Input lengths are limited to 120/254/50/100 characters respectively. Empty phone is null.
+JSON bodies are bounded to 8 KiB; mutations require the configured application Origin
+and reject cross-site requests. Responses are no-store and exclude owner and logo data.
+Cross-owner and nonexistent IDs return the same safe 404.
+
+The unique Business.ownerId index arbitrates duplicate/concurrent creation. The first
+valid create returns 201; a matching normalized retry returns the same profile with
+200. Conflicting details return 409 and never overwrite the existing profile. Settings
+updates must use PATCH. Duplicate contact details never merge different owners' records.
+
+### Prepared migration and developer-controlled checks
+
+The developer confirmed that both local duplicate-owner checks returned false, both
+local migrations were applied, and database foundation, authentication integration and
+business integration tests passed, including PostgreSQL ownership, concurrency, persistence
+and authorization. The developer also confirmed the corrected authenticated desktop/mobile
+browser suite passed (2/2). The coding agent has not executed database operations or
+real email delivery. The
+20261202000000_single_business_owner migration replaces the ordinary owner index with
+a unique index. The required owner foreign key and nullable logo are unchanged.
+The Task 02 and Task 04 migrations are preserved; prisma/baselines/task04.prisma freezes
+the previous schema. The offline comparison validates all three migration steps with
+full SQL equality. An independent Task 05 assertion also requires exactly the old-index
+drop and unique-index creation; it fails if the drop is omitted even if generated SQL
+were to omit it too. Schema-to-schema comparisons do not inspect a live database.
+
+Before applying the migration to an approved target that has not yet been migrated,
+run the read-only duplicate-owner preflight. The local checks and migrations above are
+already complete; these commands are retained as reproducible instructions, not a request
+to reapply completed migrations. Run in a Bash/WSL terminal without unrelated PG* overrides.
+Do not put a connection URL in PGDATABASE or pass a Prisma URL to psql: Prisma's schema
+query parameter is not a libpq connection option. The queries explicitly use public.Business.
+
+**Local development and test:** use the approved database names and separate roles below.
+Each --password option prompts interactively; never put passwords in commands or URLs.
+No private environment file is sourced, modified or required by these psql commands.
+
+~~~bash
+psql -X --host=localhost --port=5432 --username=stitchtrack_mvp_dev_owner \
+  --dbname=stitchtrack_mvp_dev --password --set=ON_ERROR_STOP=1 \
+  --command='SELECT EXISTS (SELECT 1 FROM public."Business" GROUP BY "ownerId" HAVING count(*) > 1) AS duplicate_owners;'
+
+psql -X --host=localhost --port=5432 --username=stitchtrack_mvp_test_owner \
+  --dbname=stitchtrack_mvp_test --password --set=ON_ERROR_STOP=1 \
+  --command='SELECT EXISTS (SELECT 1 FROM public."Business" GROUP BY "ownerId" HAVING count(*) > 1) AS duplicate_owners;'
+~~~
+
+**Neon staging (developer-authorized hosted read):** confirm the approved project's
+DIRECT hostname and role in Neon first. Enter only the hostname and role at the prompts,
+not a URL. The database remains stitchtrack_staging. psql prompts privately for the password;
+no password appears in arguments, shell history, environment variables or a new file.
+
+~~~bash
+(
+  read -r -p 'Approved direct Neon hostname: ' STITCHTRACK_PREFLIGHT_HOST
+  read -r -p 'Approved staging database role: ' STITCHTRACK_PREFLIGHT_ROLE
+  PGSSLMODE=verify-full PGSSLROOTCERT=system PGCHANNELBINDING=require \
+    psql -X --host="$STITCHTRACK_PREFLIGHT_HOST" --port=5432 \
+      --username="$STITCHTRACK_PREFLIGHT_ROLE" --dbname=stitchtrack_staging \
+      --password --set=ON_ERROR_STOP=1 \
+      --command='SELECT EXISTS (SELECT 1 FROM public."Business" GROUP BY "ownerId" HAVING count(*) > 1) AS duplicate_owners;'
+)
+~~~
+
+The three PG* settings apply only to that psql process. They retain certificate/hostname
+verification using the existing system trust roots and require channel binding. They do
+not change certificate stores or the application's Prisma/pg configuration. Use a libpq
+client supporting sslrootcert=system and channel_binding=require; do not weaken these
+settings if a client cannot use them. See the PostgreSQL documentation for
+[psql options](https://www.postgresql.org/docs/current/app-psql.html),
+[libpq environment variables](https://www.postgresql.org/docs/current/libpq-envars.html)
+and [TLS/channel-binding parameters](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS).
+
+If duplicate_owners is true, STOP and review the affected data privately. Reconciliation
+requires an explicit product/data decision; this task does not delete, merge or reassign
+existing businesses. The migration must not be bypassed or marked applied manually.
+
+For a fresh local target only, apply pending migrations after SQL review, a false
+duplicate-owner result, and authorization for database writes. The existing local targets
+have already passed these steps; skip the completed migration and integration commands.
+The guarded browser suite has also passed (2/2), according to developer confirmation.
+Commands below are retained for future authorized reruns and use the existing local
+.env (no hosted shell settings):
+
+~~~bash
+npm run db:migrate:dev
+read -r -p 'Approved isolated test database name (ending _test): ' APPROVED_TEST_DATABASE
+npm run db:migrate:test -- --allow-write --database "$APPROVED_TEST_DATABASE"
+npm run test:db -- --allow-write --database "$APPROVED_TEST_DATABASE"
+npm run test:auth:db -- --allow-write --database "$APPROVED_TEST_DATABASE"
+npm run test:business:db -- --allow-write --database "$APPROVED_TEST_DATABASE"
+npm run test:auth:e2e -- --allow-write --database "$APPROVED_TEST_DATABASE"
+~~~
+
+Run these individually, in order, stopping at any failure. All test commands authorize
+synthetic fixture writes and cleanup **only** in the approved isolated test database.
+The business integration suite reuses the existing database/role/isolation guards and
+first checks the PostgreSQL index catalog for the unique owner index and absence of
+the old non-unique index, then checks the real unique constraint, concurrent requests through independent clients,
+committed persistence, validation and cross-owner reads/updates. Its injected identities
+exercise domain/API authorization; real Better Auth cookie/session integration is exercised
+by the authentication suite and browser workflow. No database test runs in npm test.
+
+The guarded browser suite uses mocked Nodemailer and the real Next.js app, on desktop
+and mobile. It now covers registration, verification, business-aware navigation,
+creation without a logo, settings persistence, validation, responsive protected pages,
+subscription entry without payment, account settings, password reset and logout.
+Leave port 3000 free. Existing Playwright installation is reused. Default npm run test:e2e
+remains database-free and checks public authentication/navigation plus anonymous rejection
+from every workspace destination and business API.
+
+For staging, use the existing scoped Neon commands under **Apply staging migrations
+separately**, including its --allow-write --host guard; do not reuse local migration
+commands or put Neon URLs in .env. After authorized migration and deployment, verify the
+full synthetic signup -> verification -> setup -> dashboard -> settings workflow on
+Vercel. Check a second account cannot read/update the first business using its ID and
+cannot submit owner/logo fields. Confirm logout/recovery and refresh/direct URLs on
+mobile and desktop. This deployed database-backed workflow must actually pass before
+claiming Vercel-to-Neon runtime verification. Real demonstration email needs separate
+authorization; local automated tests mock it.
+
+Local migrations, database integration checks and authenticated desktop/mobile browser
+workflows (2/2) are developer-confirmed as passed. Task 05 remains partially verified
+until the remaining production/staging and developer acceptance checks pass.
+No Task 06 work is included.
+
+### Known development diagnostic: negative performance timestamp
+
+Read-only investigation accepted on 2026-12-03. With Next.js 16.4.6 and React/React DOM
+19.3.1, the developer's passing authenticated browser run logged an uncaught TypeError:
+Failed to execute 'measure' on 'Performance': 'BusinessSetup' cannot have a negative
+time stamp. At investigation time, the retained development log contained four occurrences, without exception
+stacks or measurement arguments. The authenticated suite runs next dev and disables
+traces/screenshots/video; passing functional assertions do not establish absence of
+runtime errors, overlay interference, or accessibility problems.
+
+After the persistence-test correction, the final npm run check completed successfully
+(123 unit tests, 3 smoke tests, 16 database-free browser tests). No hydration warning
+appeared, but the same negative-timestamp diagnostic occurred twice for AuthPage. Those
+exceptions remained visible and unsuppressed; this run does not resolve the known issue.
+
+Evidence supports a React Server Component development timing defect bundled with
+Next.js, rather than application-owned Performance API code:
+
+- Application source contains no explicit Performance API measurements.
+- Next.js bundles React 19.3.0-canary-278794d7-20261002 separately from the top-level
+  React dependency. Its RSC development client passes unchecked end timestamps to
+  performance.measure in errored/aborted component paths; the normal path guards them.
+- The timing flush runs in a deferred diagnostic callback. BusinessSetup awaits the
+  workspace and redirects existing owners; the browser workflow exercises that path.
+- The corresponding normal production RSC client excludes this timing code. React's
+  documentation confirms that Server Component performance tracks are development-only.
+- This matches [React issue #37561](https://github.com/react/react/issues/37561) and the
+  [Next.js investigation](https://github.com/vercel/next.js/pull/88688). See also
+  [React Performance tracks](https://react.dev/reference/dev-tools/react-performance-tracks).
+
+The exact local failing invocation, rejected-versus-aborted branch, negative timestamp
+value and any clock-alignment contribution remain unconfirmed. A redirect is a likely
+trigger, not an established application defect. Do not change redirects, authorization,
+application functionality, dependency versions or timing APIs merely to silence it.
+Do not suppress exceptions or hydration warnings. Provisional severity is moderate for
+development/test reliability; no authorization or persistence failure was demonstrated.
+This is not a claim that the production application has been verified free of errors.
+
+Before final Task 05 acceptance, developer-controlled verification must:
+
+1. Capture a development exception stack and relevant numeric timing arguments with a
+   debugger, without recording credentials, OTPs, cookies, reset tokens or raw auth payloads.
+2. Exercise the authenticated production-mode/staging workflow with console/page-error
+   monitoring. Check setup redirects, navigation, rendering, hydration, keyboard focus,
+   route announcements and any overlay interference. These checks remain pending and
+   require authorization for the associated database/provider activity.
+3. If confirmed to be confined to upstream development instrumentation with no functional
+   impact, retain it as a tracked framework diagnostic. Any later dependency correction
+   requires separate approval and evidence that the relevant fix is included.
+
+The earlier hydration warning was separate: its mismatch identified data-persisted="yes",
+which the navigation persistence test injected into the shared layout DOM. The test now
+retains browser-side references to the original aside and layout shell and verifies their
+identity and attachment after navigation/history traversal. The verification-to-login test
+uses the same mechanism. No React-managed attributes are mutated, and existing navigation,
+form and no-document-reload assertions remain. The latest investigated authenticated log
+contained no hydration warning; other future hydration diagnostics must be assessed on
+their own evidence rather than attributed automatically to this timing issue.

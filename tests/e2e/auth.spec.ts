@@ -20,13 +20,18 @@ test("authentication views support direct URLs, refreshes, and responsive layout
 });
 test("client navigation keeps the layout alive and respects browser history", async ({ page }) => {
   await page.goto("/auth"); await expect(page).toHaveURL(/\/auth\/login$/);
-  await page.evaluate(() => { document.querySelector("aside")!.setAttribute("data-persisted", "yes"); });
+  // Retain browser-side object references without modifying React-managed markup.
+  const originalLayout = await page.locator("aside").evaluateHandle(aside => ({ aside, shell: aside.parentElement }));
   await page.getByRole("link", { name: "Create an account", exact: true }).click();
   await expect(page).toHaveURL(/\/auth\/signup$/);
-  await expect(page.locator("aside")).toHaveAttribute("data-persisted", "yes");
+  await expect(page.getByLabel("Your name")).toBeVisible();
+  expect(await originalLayout.evaluate(({ aside, shell }) => aside.isConnected && aside === document.querySelector("aside") && aside.parentElement === shell)).toBe(true);
   await page.goBack(); await expect(page).toHaveURL(/\/auth\/login$/);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+  expect(await originalLayout.evaluate(({ aside, shell }) => aside.isConnected && aside === document.querySelector("aside") && aside.parentElement === shell)).toBe(true);
   await page.goForward(); await expect(page).toHaveURL(/\/auth\/signup$/);
-  await expect(page.locator("aside")).toHaveAttribute("data-persisted", "yes");
+  await expect(page.getByLabel("Your name")).toBeVisible();
+  expect(await originalLayout.evaluate(({ aside, shell }) => aside.isConnected && aside === document.querySelector("aside") && aside.parentElement === shell)).toBe(true);
   const invalid = await page.goto("/auth/unknown"); expect(invalid?.status()).toBe(404);
   await page.goto("/workspace"); await expect(page).toHaveURL(/\/auth\/login$/);
 });
@@ -70,7 +75,7 @@ test("successful verification returns to the ready login form without reloading 
   await verificationForm.getByRole("button", { name: "Verify email", exact: true }).click();
   await expect(verificationForm.getByRole("status")).toContainText("Email verified");
   await expect(page.getByLabel("Email address")).toHaveCount(2);
-  await page.evaluate(() => { document.querySelector("aside")!.setAttribute("data-persisted", "verification-to-login"); });
+  const originalLayout = await page.locator("aside").evaluateHandle(aside => ({ aside, shell: aside.parentElement }));
   const documentRequests: string[] = [];
   page.on("request", request => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests.push(request.url());
@@ -83,6 +88,6 @@ test("successful verification returns to the ready login form without reloading 
   await loginForm.getByLabel("Email address").fill("tailor@example.invalid");
   await loginForm.getByLabel("Password", { exact: true }).fill("Synthetic-passphrase-123");
   await expect(loginForm.getByLabel("Email address")).toHaveValue("tailor@example.invalid");
-  await expect(page.locator("aside")).toHaveAttribute("data-persisted", "verification-to-login");
+  expect(await originalLayout.evaluate(({ aside, shell }) => aside.isConnected && aside === document.querySelector("aside") && aside.parentElement === shell)).toBe(true);
   expect(documentRequests).toEqual([]);
 });

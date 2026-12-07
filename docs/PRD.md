@@ -232,7 +232,14 @@ The profile includes:
 - Business timezone.
 - Optional logo.
 
-V1 permits one primary owner per business.
+V1 permits exactly one primary owner per business. A tailor account can own a maximum
+of one business. Multiple business ownership is outside V1 and may be reconsidered
+in a future version if validated user demand exists.
+
+Business logo upload and editing are deferred from Task 05 to Task 09, when secure
+Cloudinary storage and logo-specific visibility and validation requirements are
+approved. Business creation must work without a logo. Task 05 does not accept logo
+URLs or other logo fields in profile requests.
 
 A business defaults to the Africa/Lagos timezone.
 

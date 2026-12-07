@@ -1,10 +1,12 @@
 # Database foundation (M0 Task 02)
 
 This document records the Task 02 baseline. Task 04 adds Terms evidence and rate limiting;
-see README.md for the current authentication schema, separate migration, and test commands.
+Task 05 adds the approved unique business-owner constraint. See README.md for the
+current separate migrations and guarded test commands.
 
 Task 02 prepares database files and tests. Database creation, migration application,
-and persistence verification are developer-controlled and have not been executed.
+and persistence verification are developer-controlled. The developer has since confirmed
+foundation and authentication integration checks passed; Task 05 checks remain pending.
 Run commands from the existing StitchTrack project using Node 24 LTS.
 
 ## Configuration and schema
@@ -20,7 +22,9 @@ models, plus Business. It preserves the core adapter field names, opaque string
 identity IDs, unique emails/session tokens/provider identities, and user foreign
 keys. Business has one required owner, the PRD's profile fields, and the Africa/Lagos
 timezone default. Deleting an owner cannot cascade into business history. There is
-no new limit on how many businesses an owner may own.
+no cardinality limit in the original Task 02 migration. The approved V1 decision in
+Task 05 now limits each tailor to one business through a separate unique owner index;
+each business still requires exactly one owner. Do not rewrite the original migration.
 
 Authentication, authorization flows, password hashing, OTP policy, terms acceptance,
 and plugin-specific schema additions remain M1 work. Compatibility with an actual
@@ -74,11 +78,11 @@ npm run db:migration:prepare
 ```
 
 At Task 02 this ran `prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script`
-with a file output. The command now compares the frozen Task 02 schema against the
-current schema and outputs only the separate Task 04 migration. It does not inspect a live database, use a shadow database,
+with a file output. The command now compares the frozen Task 04 schema against the
+current schema and outputs only the separate Task 05 unique-owner migration. It does not inspect a live database, use a shadow database,
 or apply SQL. Review the prepared SQL before applying it. The comparison command
-checks the initial diff against its frozen schema and the Task 04 diff against the current
-schema, without a database connection.
+checks the initial, Task 04, and Task 05 diffs against their successive schema snapshots,
+without a database connection. The Task 02 and Task 04 migrations remain unchanged.
 After the initial migration is applied, preserve it; prepare separate migrations
 for future schema changes rather than rewriting the initial file.
 
@@ -121,7 +125,8 @@ no automatic cleanup, retry, or reset.
 ## Developer action: apply reviewed migrations
 
 **Requires authorization for DDL and the new owner credentials in `.env`.**
-Review `prisma/migrations/20261127000000_identity_business/migration.sql` first.
+Review every pending file in `prisma/migrations/` first. For Task 05, run the
+duplicate-owner preflight in README.md before applying its unique index.
 
 ```sh
 npm run db:migrate:dev

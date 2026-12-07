@@ -91,6 +91,7 @@ Essential requirements:
 - Preserve original payment references and handle uncertain outcomes safely.
 - Use database transactions and constraints where necessary.
 - Never expose credentials, tokens, or sensitive information in logs.
+- Forms containing credentials, tokens, personal information, or other sensitive values must declare explicit non-GET submission semantics, remain inert until their client submit handler is hydrated, and have JavaScript-disabled, blocked, and delayed regression coverage.
 
 Use existing libraries for supported safeguards. Add custom protections only where required behavior is not adequately provided.
 

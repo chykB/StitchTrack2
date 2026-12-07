@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { type AuthView, TERMS_VERSION, PASSWORD_MIN, PASSWORD_MAX } from "@/modules/auth/policy";
+import { useHydrated } from "@/lib/use-hydrated";
 import styles from "./auth.module.css";
 
 async function request(path: string, body: Record<string, unknown>) {
@@ -30,18 +31,19 @@ function Password({ label = "Password", name = "password", current = false }: { 
 }
 function Email() { return <Field name="email" label="Email address" type="email" autoComplete="email" maxLength={254} />; }
 function ActionForm({ children, action, label }: { children: ReactNode; action: (data: FormData) => Promise<string | void>; label: string }) {
+  const ready = useHydrated();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy) return;
+    event.preventDefault(); if (!ready || busy) return;
     setBusy(true); setMessage(""); setFailed(false);
     try { setMessage(await action(new FormData(event.currentTarget)) || ""); }
     catch (error) { setFailed(true); setMessage(error instanceof Error ? error.message : "Please try again later."); }
     finally { setBusy(false); }
   }
-  return <form className={styles.form} onSubmit={submit} aria-busy={busy}>
-    {children}<button className={styles.button} disabled={busy}>{busy ? "Please wait..." : label}</button>
+  return <form method="post" className={styles.form} onSubmit={submit} aria-busy={busy || !ready}>
+    {children}<button className={styles.button} disabled={!ready || busy}>{busy ? "Please wait..." : label}</button>
     {message && <p role={failed ? "alert" : "status"} className={styles.status + (failed ? " " + styles.error : "")}>{message}</p>}
   </form>;
 }
