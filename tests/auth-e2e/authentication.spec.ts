@@ -3,7 +3,7 @@ import { randomUUID, createDecipheriv } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
-import { openApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
+import { openApprovedAuthDatabase, resetSignupRateLimit } from "../helpers/approved-auth-database.ts";
 const env = process.env;
 const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
 const target = getApprovedTestDatabase(originalEnv, ["--allow-write", "--database", env.STITCHTRACK_AUTH_E2E_DATABASE || ""]);
@@ -26,6 +26,8 @@ test("registration, business setup, ownership, settings, reset and logout throug
   const previous = process.env.DATABASE_URL; process.env.DATABASE_URL = env.STITCHTRACK_E2E_DEVELOPMENT_URL;
   const db = await openApprovedAuthDatabase(target); process.env.DATABASE_URL = previous;
   try {
+    // Isolate the shared synthetic signup bucket inside the approved test database.
+    await resetSignupRateLimit(db);
     await page.goto("/auth/signup");
     await page.getByLabel("Your name").fill("Synthetic browser tailor");
     await page.getByLabel("Email address").fill(email);
@@ -151,6 +153,8 @@ test("protected business and account forms cannot submit or mutate before hydrat
     return request;
   };
   try {
+    // Isolate the shared synthetic signup bucket inside the approved test database.
+    await resetSignupRateLimit(db);
     await page.goto("/auth/signup");
     await page.getByLabel("Your name").fill("Synthetic pre-hydration tailor");
     await page.getByLabel("Email address").fill(email);

@@ -8,7 +8,7 @@ export default async function Workspace() {
       <dl className={styles.details}><dt>Contact email</dt><dd>{business.contactEmail}</dd><dt>Phone</dt><dd>{business.phone || "Not provided"}</dd><dt>Timezone</dt><dd>{business.timezone}</dd></dl>
     </section>
     <section className={styles.card} aria-labelledby="next-heading"><h2 id="next-heading">Continue setup</h2>
-      <p>Your profile is ready. Subscription setup information and your account settings remain accessible. Customer and order management are not available yet.</p>
-      <div className={styles.links}><Link href="/workspace/business">Edit business profile</Link><Link href="/workspace/subscription">Review subscription setup</Link></div>
+      <p>Your profile is ready. Manage customers, review subscription setup information, or update your account settings.</p>
+      <div className={styles.links}><Link href="/workspace/customers">Manage customers</Link><Link href="/workspace/business">Edit business profile</Link><Link href="/workspace/subscription">Review subscription setup</Link></div>
     </section></>;
 }

@@ -10,12 +10,22 @@
 .card { padding: clamp(1.25rem, 3vw, 2rem); background: var(--stitchtrack-color-surface-container-low); border-radius: 1rem; margin: 1.5rem 0; overflow-wrap: anywhere; }
 .form { max-width: 35rem; display: flex; flex-direction: column; gap: 1.25rem; margin-top: 1.5rem; }
 .field { display: flex; flex-direction: column; gap: .4rem; font-weight: 500; }
-.field input { font: inherit; min-height: 48px; padding: .8rem; border: 1px solid var(--stitchtrack-color-outline); border-radius: .6rem; background: var(--stitchtrack-color-surface); color: var(--stitchtrack-color-on-surface); width: 100%; }
-.field input:focus-visible, .button:focus-visible { outline: 3px solid var(--stitchtrack-color-primary); outline-offset: 3px; }
-.field input[aria-invalid="true"] { border-color: var(--stitchtrack-color-error); }
+.field input, .field textarea { font: inherit; min-height: 48px; padding: .8rem; border: 1px solid var(--stitchtrack-color-outline); border-radius: .6rem; background: var(--stitchtrack-color-surface); color: var(--stitchtrack-color-on-surface); width: 100%; }
+.field textarea { resize: vertical; }
+.field input:focus-visible, .field textarea:focus-visible, .button:focus-visible, .secondaryButton:focus-visible { outline: 3px solid var(--stitchtrack-color-primary); outline-offset: 3px; }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--stitchtrack-color-error); }
 .muted { color: var(--stitchtrack-color-on-surface-variant); font-size: .875rem; font-weight: 400; }
-.button { font: inherit; font-weight: 600; min-height: 48px; border: 0; border-radius: .6rem; padding: .8rem 1.2rem; background: var(--stitchtrack-color-primary); color: var(--stitchtrack-color-on-primary); cursor: pointer; }
+.button { font: inherit; font-weight: 600; min-height: 48px; border: 0; border-radius: .6rem; padding: .8rem 1.2rem; background: var(--stitchtrack-color-primary); color: var(--stitchtrack-color-on-primary); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .button:disabled { opacity: .65; cursor: wait; }
+.secondaryButton { font: inherit; font-weight: 600; min-height: 48px; border: 1px solid var(--stitchtrack-color-outline); border-radius: .6rem; padding: .8rem 1.2rem; background: transparent; color: var(--stitchtrack-color-primary); cursor: pointer; }
+.secondaryButton:disabled { opacity: .65; cursor: wait; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin: 1.5rem 0; }
+.searchForm { display: flex; flex: 1 1 20rem; flex-direction: column; gap: .75rem; max-width: 35rem; }
+.customerList { display: grid; gap: .75rem; list-style: none; margin: 1.5rem 0; padding: 0; }
+.customerItem { padding: 1rem 1.25rem; background: var(--stitchtrack-color-surface-container-low); border-radius: .75rem; }
+.customerItem a { font-weight: 600; }
+.customerItem p { margin: .25rem 0 0; }
+.notes { white-space: pre-wrap; }
 .errorText { color: var(--stitchtrack-color-error); }
 .status { padding: .75rem; border-left: 3px solid var(--stitchtrack-color-primary); }
 .links { display: flex; flex-wrap: wrap; gap: 1rem; }

@@ -9,6 +9,7 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
       <nav aria-label="Workspace navigation" className={styles.nav}>
         <Link href="/workspace">Workspace</Link>
         <Link href={business ? "/workspace/business" : "/workspace/setup"}>{business ? "Business settings" : "Business setup"}</Link>
+        <Link href="/workspace/customers">Customers</Link>
         <Link href="/workspace/subscription">Subscription setup</Link>
         <Link href="/workspace/account">Account settings</Link>
       </nav>

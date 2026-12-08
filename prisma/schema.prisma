@@ -71,16 +71,34 @@ model Verification {
 }
 
 model Business {
-  id           String   @id @default(cuid())
+  id           String     @id @default(cuid())
   name         String
   contactEmail String
   phone        String?
-  timezone     String   @default("Africa/Lagos")
+  timezone     String     @default("Africa/Lagos")
   logoUrl      String?
-  ownerId      String   @unique
-  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @default(now()) @updatedAt
+  ownerId      String     @unique
+  owner        User       @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  customers    Customer[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @default(now()) @updatedAt
+}
+
+// Customer records belong to exactly one business. Names and contact details are
+// deliberately non-unique; matching values must never merge or authorize access.
+model Customer {
+  id         String   @id @default(cuid())
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  fullName   String
+  email      String?
+  phone      String?
+  notes      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([businessId])
+  @@index([businessId, fullName])
 }
 
 // Better Auth database-backed IP limits and hashed per-email counters.
