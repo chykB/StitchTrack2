@@ -30,6 +30,11 @@ export default async function CustomerDetails({ params }: { params: Promise<{ id
         <dt>Last updated</dt><dd>{profile.updatedAt.slice(0, 10)}</dd>
       </dl>
     </section>
+    <section className={styles.card} aria-labelledby="measurements-heading">
+      <h2 id="measurements-heading">Measurements</h2>
+      <p>Record a new measurement version or review the complete saved history. Saved versions cannot be edited.</p>
+      <Link className={styles.button} href={"/workspace/customers/" + encodeURIComponent(profile.id) + "/measurements"}>Measurement history</Link>
+    </section>
     <section className={styles.card} aria-labelledby="edit-customer-heading">
       <h2 id="edit-customer-heading">Edit customer</h2>
       <p>Update the customer&apos;s details. Their identity and business relationship are preserved.</p>

@@ -18,7 +18,8 @@ test("Task 06 adds one owned, non-unique customer record model with optional con
   assert.match(customer, /updatedAt\s+DateTime\s+@default\(now\(\)\)\s+@updatedAt/);
   assert.match(customer, /@@index\(\[businessId\]\)/);
   assert.match(customer, /@@index\(\[businessId, fullName\]\)/);
-  assert.doesNotMatch(customer, /@unique/);
+  assert.match(customer, /@@unique\(\[id, businessId\]\)/);
+  assert.doesNotMatch(customer, /^\s*(?:fullName|email|phone)\s+String\??\s+@unique/m);
   const business = schema.match(/model Business \{([\s\S]*?)\n\}/)?.[1];
   assert.ok(business); assert.match(business, /customers\s+Customer\[\]/);
 });

@@ -87,18 +87,55 @@ model Business {
 // Customer records belong to exactly one business. Names and contact details are
 // deliberately non-unique; matching values must never merge or authorize access.
 model Customer {
-  id         String   @id @default(cuid())
-  businessId String
-  business   Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  fullName   String
-  email      String?
-  phone      String?
-  notes      String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @default(now()) @updatedAt
+  id                  String               @id @default(cuid())
+  businessId          String
+  business            Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  fullName            String
+  email               String?
+  phone               String?
+  notes               String?
+  measurementVersions MeasurementVersion[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @default(now()) @updatedAt
 
+  @@unique([id, businessId])
   @@index([businessId])
   @@index([businessId, fullName])
+}
+
+// Each measurement-taking event is one immutable version. The composite foreign
+// key makes the customer and business pairing consistent at the database level.
+// Application code exposes no update or deletion. Restrictive foreign keys stop
+// cascading deletion, but they do not block every direct SQL UPDATE or DELETE by
+// a database role; immutability is enforced in application code, not by triggers.
+model MeasurementVersion {
+  id         String             @id @default(cuid())
+  businessId String
+  customerId String
+  version    Int
+  unit       MeasurementUnit
+  note       String?
+  recordedAt DateTime           @default(now())
+  customer   Customer           @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  entries    MeasurementEntry[]
+
+  @@unique([customerId, version])
+}
+
+model MeasurementEntry {
+  id        String             @id @default(cuid())
+  versionId String
+  name      String
+  value     Decimal            @db.Decimal(6, 2)
+  position  Int
+  version   MeasurementVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, name])
+}
+
+enum MeasurementUnit {
+  CENTIMETRES
+  INCHES
 }
 
 // Better Auth database-backed IP limits and hashed per-email counters.
