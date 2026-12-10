@@ -3,7 +3,7 @@ import { randomUUID, createDecipheriv } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
-import { openApprovedAuthDatabase, resetSignupRateLimit } from "../helpers/approved-auth-database.ts";
+import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit } from "../helpers/approved-auth-database.ts";
 const env = process.env;
 const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
 const target = getApprovedTestDatabase(originalEnv, ["--allow-write", "--database", env.STITCHTRACK_AUTH_E2E_DATABASE || ""]);
@@ -47,6 +47,7 @@ test("registration, business setup, ownership, settings, reset and logout throug
     await expect(page).toHaveURL(/\/auth\/login$/);
     const loginForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Sign in", exact: true }) });
     await expect(loginForm).toBeVisible();
+    await resetSignInRateLimit(db);
     await loginForm.getByLabel("Email address").fill(email);
     await loginForm.getByLabel("Password", { exact: true }).fill(password);
     await loginForm.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -111,6 +112,7 @@ test("registration, business setup, ownership, settings, reset and logout throug
     await page.getByRole("button", { name: "Reset password" }).click();
     await expect(page.getByRole("main").getByRole("status")).toHaveText("Password updated. Sign in with your new password.");
     await page.goto("/workspace"); await expect(page).toHaveURL(/\/auth\/login$/);
+    await resetSignInRateLimit(db);
     await page.getByLabel("Email address").fill(email); await page.getByLabel("Password", { exact: true }).fill(password + "next");
     await page.getByRole("button", { name: "Sign in", exact: true }).click(); await expect(page).toHaveURL(/\/workspace$/);
     await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Account settings", exact: true }).click();
@@ -172,6 +174,7 @@ test("protected business and account forms cannot submit or mutate before hydrat
     await page.getByRole("link", { name: "Back to sign in" }).click();
     await expect(page).toHaveURL(/\/auth\/login$/);
     const loginForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Sign in", exact: true }) });
+    await resetSignInRateLimit(db);
     await loginForm.getByLabel("Email address").fill(email);
     await loginForm.getByLabel("Password", { exact: true }).fill(password);
     await loginForm.getByRole("button", { name: "Sign in", exact: true }).click();

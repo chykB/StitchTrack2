@@ -35,6 +35,14 @@ export default async function CustomerDetails({ params }: { params: Promise<{ id
       <p>Record a new measurement version or review the complete saved history. Saved versions cannot be edited.</p>
       <Link className={styles.button} href={"/workspace/customers/" + encodeURIComponent(profile.id) + "/measurements"}>Measurement history</Link>
     </section>
+    <section className={styles.card} aria-labelledby="orders-heading">
+      <h2 id="orders-heading">Orders</h2>
+      <p>Create a draft order for this customer or review their existing orders and clothing items.</p>
+      <div className={styles.links}>
+        <Link href={"/workspace/customers/" + encodeURIComponent(profile.id) + "/orders"}>Customer orders</Link>
+        <Link href={"/workspace/customers/" + encodeURIComponent(profile.id) + "/orders/new"}>Create draft order</Link>
+      </div>
+    </section>
     <section className={styles.card} aria-labelledby="edit-customer-heading">
       <h2 id="edit-customer-heading">Edit customer</h2>
       <p>Update the customer&apos;s details. Their identity and business relationship are preserved.</p>

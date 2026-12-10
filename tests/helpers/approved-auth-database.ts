@@ -9,14 +9,30 @@ import type { PrismaClient } from "../../src/generated/prisma/client.ts";
 // BETTER_AUTH_URL (http://localhost:3000).
 export const SIGNUP_RATE_LIMIT_KEY = "127.0.0.1|/sign-up/email";
 
+// The built-in sign-in rule is 10 requests per 60 seconds for the same IP and
+// path. Every browser fixture signs in from the shared localhost address, so
+// fixture logins exhaust this bucket even though each uses a unique email. The
+// per-email `/sign-in/email` rule is not shared and is left untouched.
+export const SIGN_IN_RATE_LIMIT_KEY = "127.0.0.1|/sign-in/email";
+
 // Narrow cleanup predicate: one exact key, never a pattern or a table-wide delete.
 export function signupRateLimitCleanup() {
   return { where: { key: SIGNUP_RATE_LIMIT_KEY } };
 }
 
+export function signInRateLimitCleanup() {
+  return { where: { key: SIGN_IN_RATE_LIMIT_KEY } };
+}
+
 export function assertSignupRateLimitResetAllowed() {
   if (process.env.VERCEL || process.env.STAGING_DATABASE_HOST) {
     throw new Error("Signup rate-limit reset is refused outside the approved local test database.");
+  }
+}
+
+export function assertSignInRateLimitResetAllowed() {
+  if (process.env.VERCEL || process.env.STAGING_DATABASE_HOST) {
+    throw new Error("Sign-in rate-limit reset is refused outside the approved local test database.");
   }
 }
 
@@ -58,4 +74,12 @@ export async function resetSignupRateLimit(db: ApprovedAuthDatabase) {
   assertSignupRateLimitResetAllowed();
   if (!approvedClients.has(db)) throw new Error("Signup rate-limit reset requires an approved test database client.");
   return db.rateLimit.deleteMany(signupRateLimitCleanup());
+}
+
+// Clears only the shared synthetic sign-in bucket before a fixture login. The
+// per-email login counters, signup counters and production rules are untouched.
+export async function resetSignInRateLimit(db: ApprovedAuthDatabase) {
+  assertSignInRateLimitResetAllowed();
+  if (!approvedClients.has(db)) throw new Error("Sign-in rate-limit reset requires an approved test database client.");
+  return db.rateLimit.deleteMany(signInRateLimitCleanup());
 }

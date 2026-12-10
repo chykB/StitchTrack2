@@ -1,0 +1,17 @@
+import { orderItemRequest } from "@/modules/order/server";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ id: string; itemId: string }> };
+
+async function handle(request: Request, { params }: Context) {
+  const { id, itemId } = await params;
+  return orderItemRequest(request, id, itemId);
+}
+
+export const GET = handle;
+export const POST = handle;
+export const PATCH = handle;
+export const PUT = handle;
+export const DELETE = handle;

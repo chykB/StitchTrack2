@@ -4,12 +4,14 @@ import { spawnSync } from "node:child_process";
 import { assertBusinessOwnerIndexReplacement } from "./check-business-owner-index.mjs";
 import { assertCustomerMigration } from "./check-customer-migration.mjs";
 import { assertMeasurementMigration, withoutMeasurementChecks } from "./check-measurement-migration.mjs";
+import { assertOrderMigration, withoutOrderChecks } from "./check-order-migration.mjs";
 const checks = [
   { from: ["--from-empty"], to: "prisma/baselines/task02.prisma", migration: "20261127000000_identity_business" },
   { from: ["--from-schema", "prisma/baselines/task02.prisma"], to: "prisma/baselines/task04.prisma", migration: "20261128000000_tailor_authentication" },
   { from: ["--from-schema", "prisma/baselines/task04.prisma"], to: "prisma/baselines/task05.prisma", migration: "20261202000000_single_business_owner" },
   { from: ["--from-schema", "prisma/baselines/task05.prisma"], to: "prisma/baselines/task06.prisma", migration: "20261207000000_customer_records" },
-  { from: ["--from-schema", "prisma/baselines/task06.prisma"], to: "prisma/schema.prisma", migration: "20261208000000_measurement_history" },
+  { from: ["--from-schema", "prisma/baselines/task06.prisma"], to: "prisma/baselines/task07.prisma", migration: "20261208000000_measurement_history" },
+  { from: ["--from-schema", "prisma/baselines/task07.prisma"], to: "prisma/schema.prisma", migration: "20261209000000_orders_clothing_items" },
 ];
 for (const check of checks) {
   const result = spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "diff", ...check.from, "--to-schema", check.to, "--script"], { encoding: "utf8" });
@@ -18,7 +20,12 @@ for (const check of checks) {
   if (check.migration === "20261202000000_single_business_owner") assertBusinessOwnerIndexReplacement(migration);
   if (check.migration === "20261207000000_customer_records") assertCustomerMigration(migration);
   if (check.migration === "20261208000000_measurement_history") assertMeasurementMigration(migration);
-  const expected = check.migration === "20261208000000_measurement_history" ? withoutMeasurementChecks(migration) : migration;
+  if (check.migration === "20261209000000_orders_clothing_items") assertOrderMigration(migration);
+  const expected = check.migration === "20261208000000_measurement_history"
+    ? withoutMeasurementChecks(migration)
+    : check.migration === "20261209000000_orders_clothing_items"
+      ? withoutOrderChecks(migration)
+      : migration;
   assert.equal(result.stdout.replaceAll("\r\n", "\n").trim(), expected.replaceAll("\r\n", "\n").trim(), "Prepared migration differs: " + check.migration);
   console.log(check.migration + " matches its schema diff (offline; no database connection).");
 }

@@ -19,6 +19,7 @@
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
     "db:migration:prepare": "node scripts/prepare-measurement-migration.mjs",
+    "db:migration:prepare:orders": "node scripts/prepare-order-migration.mjs",
     "db:migration:check": "node scripts/check-initial-migration.mjs",
     "db:migrate:dev": "prisma migrate deploy",
     "db:migrate:test": "node --import ./scripts/load-test-env.mjs scripts/migrate-test.ts",
@@ -29,7 +30,8 @@
     "test:auth:e2e": "node --import ./scripts/load-test-env.mjs scripts/test-auth-e2e.ts",
     "test:business:db": "node --import ./scripts/load-test-env.mjs tests/integration/business.test.ts",
     "test:customer:db": "node --import ./scripts/load-test-env.mjs tests/integration/customer.test.ts",
-    "test:measurement:db": "node --import ./scripts/load-test-env.mjs tests/integration/measurement.test.ts"
+    "test:measurement:db": "node --import ./scripts/load-test-env.mjs tests/integration/measurement.test.ts",
+    "test:order:db": "node --import ./scripts/load-test-env.mjs tests/integration/order.test.ts"
   },
   "dependencies": {
     "@next/env": "16.4.6",

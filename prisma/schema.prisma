@@ -95,6 +95,7 @@ model Customer {
   phone               String?
   notes               String?
   measurementVersions MeasurementVersion[]
+  orders              Order[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @default(now()) @updatedAt
 
@@ -109,17 +110,58 @@ model Customer {
 // cascading deletion, but they do not block every direct SQL UPDATE or DELETE by
 // a database role; immutability is enforced in application code, not by triggers.
 model MeasurementVersion {
-  id         String             @id @default(cuid())
-  businessId String
-  customerId String
-  version    Int
-  unit       MeasurementUnit
-  note       String?
-  recordedAt DateTime           @default(now())
-  customer   Customer           @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
-  entries    MeasurementEntry[]
+  id            String             @id @default(cuid())
+  businessId    String
+  customerId    String
+  version       Int
+  unit          MeasurementUnit
+  note          String?
+  recordedAt    DateTime           @default(now())
+  customer      Customer           @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  entries       MeasurementEntry[]
+  clothingItems ClothingItem[]
 
   @@unique([customerId, version])
+  @@unique([id, customerId])
+}
+
+// Orders belong to one customer and business through the composite customer
+// key. Draft clothing-item values are mutable until a future agreement version
+// snapshots them; approved terms are never stored on this model.
+model Order {
+  id         String         @id @default(cuid())
+  businessId String
+  customerId String
+  customer   Customer       @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  items      ClothingItem[]
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @default(now()) @updatedAt
+
+  @@unique([id, customerId])
+  @@index([businessId, createdAt])
+  @@index([customerId, createdAt])
+}
+
+// The item's customer key is derived from its order and is used to enforce that
+// a selected measurement version belongs to the same customer. Revision is the
+// optimistic-concurrency token for draft edits.
+model ClothingItem {
+  id                   String              @id @default(cuid())
+  orderId              String
+  customerId           String
+  description          String
+  notes                String?
+  price                Decimal?            @db.Decimal(12, 2)
+  deliveryDate         DateTime?           @db.Date
+  measurementVersionId String?
+  revision             Int                 @default(0)
+  order                Order               @relation(fields: [orderId, customerId], references: [id, customerId], onDelete: Restrict)
+  measurementVersion   MeasurementVersion? @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @default(now()) @updatedAt
+
+  @@index([orderId])
+  @@index([measurementVersionId, customerId])
 }
 
 model MeasurementEntry {

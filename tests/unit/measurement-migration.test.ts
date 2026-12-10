@@ -38,7 +38,7 @@ test("Task 07 adds immutable measurement versions owned through a composite cust
   assert.ok(unit);
   assert.match(unit, /CENTIMETRES/);
   assert.match(unit, /INCHES/);
-  assert.doesNotMatch(schema, /model (?:Order|ClothingItem|Agreement|Image)/);
+  assert.doesNotMatch(schema, /model (?:Agreement|Image)/);
 });
 
 test("the frozen Task 06 baseline predates measurements but contains the deployed customer model", () => {

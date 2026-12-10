@@ -3,7 +3,7 @@ import { randomUUID, createDecipheriv } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
-import { openApprovedAuthDatabase, resetSignupRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
+import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
 
 const env = process.env;
 const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
@@ -44,6 +44,7 @@ async function registerAndCreateBusiness(page: Page, db: ApprovedAuthDatabase, e
   await expect(verificationForm.getByRole("status")).toContainText("Email verified");
   await page.getByRole("link", { name: "Back to sign in" }).click();
   await expect(page).toHaveURL(/\/auth\/login$/);
+  await resetSignInRateLimit(db);
   const loginForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Sign in", exact: true }) });
   await loginForm.getByLabel("Email address").fill(email);
   await loginForm.getByLabel("Password", { exact: true }).fill(password);

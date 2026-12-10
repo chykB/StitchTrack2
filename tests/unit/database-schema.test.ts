@@ -12,7 +12,7 @@ const table = (name: string) => {
 };
 
 test("the generated client contains the scoped authentication foundation and business model", () => {
-  assert.deepEqual(Object.values(Prisma.ModelName).sort(), ["Account", "Business", "Customer", "MeasurementEntry", "MeasurementVersion", "RateLimit", "Session", "User", "Verification"]);
+  assert.deepEqual(Object.values(Prisma.ModelName).sort(), ["Account", "Business", "ClothingItem", "Customer", "MeasurementEntry", "MeasurementVersion", "Order", "RateLimit", "Session", "User", "Verification"]);
 });
 
 test("the migration preserves Better Auth core field names, types, and nullability", () => {
