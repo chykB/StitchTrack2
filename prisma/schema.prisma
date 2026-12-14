@@ -71,17 +71,19 @@ model Verification {
 }
 
 model Business {
-  id           String     @id @default(cuid())
-  name         String
-  contactEmail String
-  phone        String?
-  timezone     String     @default("Africa/Lagos")
-  logoUrl      String?
-  ownerId      String     @unique
-  owner        User       @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  customers    Customer[]
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @default(now()) @updatedAt
+  id              String                 @id @default(cuid())
+  name            String
+  contactEmail    String
+  phone           String?
+  timezone        String                 @default("Africa/Lagos")
+  logoUrl         String?
+  ownerId         String                 @unique
+  owner           User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  customers       Customer[]
+  imageAssets     ImageAsset[]
+  imageOperations ImageUploadOperation[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
 }
 
 // Customer records belong to exactly one business. Names and contact details are
@@ -129,15 +131,18 @@ model MeasurementVersion {
 // key. Draft clothing-item values are mutable until a future agreement version
 // snapshots them; approved terms are never stored on this model.
 model Order {
-  id         String         @id @default(cuid())
-  businessId String
-  customerId String
-  customer   Customer       @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
-  items      ClothingItem[]
-  createdAt  DateTime       @default(now())
-  updatedAt  DateTime       @default(now()) @updatedAt
+  id              String                 @id @default(cuid())
+  businessId      String
+  customerId      String
+  customer        Customer               @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  items           ClothingItem[]
+  imageAssets     ImageAsset[]
+  imageOperations ImageUploadOperation[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
 
   @@unique([id, customerId])
+  @@unique([id, businessId])
   @@index([businessId, createdAt])
   @@index([customerId, createdAt])
 }
@@ -146,20 +151,25 @@ model Order {
 // a selected measurement version belongs to the same customer. Revision is the
 // optimistic-concurrency token for draft edits.
 model ClothingItem {
-  id                   String              @id @default(cuid())
+  id                   String                 @id @default(cuid())
   orderId              String
   customerId           String
   description          String
   notes                String?
-  price                Decimal?            @db.Decimal(12, 2)
-  deliveryDate         DateTime?           @db.Date
+  fabricNotes          String?
+  styleNotes           String?
+  price                Decimal?               @db.Decimal(12, 2)
+  deliveryDate         DateTime?              @db.Date
   measurementVersionId String?
-  revision             Int                 @default(0)
-  order                Order               @relation(fields: [orderId, customerId], references: [id, customerId], onDelete: Restrict)
-  measurementVersion   MeasurementVersion? @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
-  createdAt            DateTime            @default(now())
-  updatedAt            DateTime            @default(now()) @updatedAt
+  revision             Int                    @default(0)
+  order                Order                  @relation(fields: [orderId, customerId], references: [id, customerId], onDelete: Restrict)
+  measurementVersion   MeasurementVersion?    @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
+  imageAssets          ImageAsset[]
+  imageOperations      ImageUploadOperation[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @default(now()) @updatedAt
 
+  @@unique([id, orderId])
   @@index([orderId])
   @@index([measurementVersionId, customerId])
 }
@@ -186,4 +196,141 @@ model RateLimit {
   key         String @unique
   count       Int
   lastRequest BigInt
+}
+
+enum ImageKind {
+  FABRIC
+  STYLE
+}
+
+enum ImageUploadState {
+  PENDING
+  UPLOADING
+  RECONCILING
+  UPLOADED
+  ATTACHED
+  SUPERSEDED
+  UNCERTAIN
+  FAILED
+}
+
+// Confirmed image assets are immutable. One logical asset contains a normalized
+// original and a WebP preview stored under independent authenticated provider
+// identities. The composite key binds the asset to one business, order, item and
+// kind. Application code exposes no update or deletion path: restrictive foreign
+// keys stop cascades, but a database role can still issue direct SQL. Task 11
+// agreements must snapshot immutable ImageAsset IDs rather than current pointers.
+model ImageAsset {
+  id                       String                 @id @default(cuid())
+  businessId               String
+  orderId                  String
+  clothingItemId           String
+  kind                     ImageKind
+  providerEnvironment      String
+  originalProviderPublicId String
+  originalProviderAssetId  String?
+  originalProviderVersion  Int
+  originalFormat           String
+  originalWidth            Int
+  originalHeight           Int
+  originalBytes            Int
+  originalSha256           String
+  previewProviderPublicId  String
+  previewProviderAssetId   String?
+  previewProviderVersion   Int
+  previewFormat            String
+  previewWidth             Int
+  previewHeight            Int
+  previewBytes             Int
+  previewSha256            String
+  business                 Business               @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order                    Order                  @relation(fields: [orderId, businessId], references: [id, businessId], onDelete: Restrict)
+  clothingItem             ClothingItem           @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict)
+  currentFor               ClothingItemImage[]
+  expectedOperations       ImageUploadOperation[] @relation("UploadExpectedAsset")
+  resultOperations         ImageUploadOperation[] @relation("UploadResultAsset")
+  createdAt                DateTime               @default(now())
+
+  @@unique([id, clothingItemId, orderId, businessId, kind])
+  @@unique([providerEnvironment, originalProviderPublicId])
+  @@unique([providerEnvironment, previewProviderPublicId])
+  @@unique([providerEnvironment, originalProviderAssetId])
+  @@unique([providerEnvironment, previewProviderAssetId])
+  @@index([businessId, orderId, clothingItemId, kind])
+}
+
+// One row per current item picture. Absence means no picture exists; there is no
+// nullable current pointer. The composite foreign key proves that the referenced
+// asset belongs to the same business, order, item and kind.
+model ClothingItemImage {
+  id             String     @id @default(cuid())
+  businessId     String
+  orderId        String
+  clothingItemId String
+  kind           ImageKind
+  assetId        String
+  asset          ImageAsset @relation(fields: [assetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @default(now()) @updatedAt
+
+  @@unique([clothingItemId, kind])
+  @@index([assetId])
+  @@index([businessId, orderId])
+}
+
+// Durable upload and recovery state. Provider calls never run inside a database
+// transaction. Active states hold a bounded lease; terminal states never change.
+// ATTACHED records that this operation once attached its asset, even if a later
+// replacement changes the current pointer. SUPERSEDED assets are retained.
+model ImageUploadOperation {
+  id                       String           @id
+  businessId               String
+  orderId                  String
+  clothingItemId           String
+  kind                     ImageKind
+  providerEnvironment      String
+  idempotencyKey           String
+  fingerprint              String
+  expectedAssetId          String?
+  state                    ImageUploadState @default(PENDING)
+  attemptCount             Int              @default(0)
+  leaseOwner               String?
+  leaseExpiresAt           DateTime?
+  nextCheckAt              DateTime?
+  rawSha256                String
+  originalProviderPublicId String
+  previewProviderPublicId  String
+  originalProviderAssetId  String?
+  originalProviderVersion  Int?
+  previewProviderAssetId   String?
+  previewProviderVersion   Int?
+  originalFormat           String
+  originalWidth            Int
+  originalHeight           Int
+  originalBytes            Int
+  originalSha256           String
+  previewFormat            String
+  previewWidth             Int
+  previewHeight            Int
+  previewBytes             Int
+  previewSha256            String
+  resultAssetId            String?          @unique
+  failureCode              String?
+  attachedAt               DateTime?
+  supersededAt             DateTime?
+  business                 Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order                    Order            @relation(fields: [orderId, businessId], references: [id, businessId], onDelete: Restrict)
+  clothingItem             ClothingItem     @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict)
+  expectedAsset            ImageAsset?      @relation("UploadExpectedAsset", fields: [expectedAssetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  resultAsset              ImageAsset?      @relation("UploadResultAsset", fields: [resultAssetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @default(now()) @updatedAt
+
+  @@unique([businessId, providerEnvironment, idempotencyKey])
+  @@unique([providerEnvironment, originalProviderPublicId])
+  @@unique([providerEnvironment, previewProviderPublicId])
+  @@index([clothingItemId, kind, state])
+  @@index([state, nextCheckAt])
+  @@index([leaseExpiresAt])
+  @@index([businessId, orderId])
 }

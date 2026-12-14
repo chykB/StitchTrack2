@@ -5,14 +5,17 @@ import { MEASUREMENT_JSON_BODY_LIMIT } from "../../src/modules/measurement/handl
 import {
   ORDER_CREATE_JSON_BODY_LIMIT,
   ORDER_ITEM_JSON_BODY_LIMIT,
+  ORDER_ITEM_UPDATE_JSON_BODY_LIMIT,
 } from "../../src/modules/order/handler.ts";
 import {
   orderCreateSchema,
   orderItemCreateSchema,
   orderItemUpdateSchema,
   ORDER_DESCRIPTION_MAX,
+  ORDER_FABRIC_NOTES_MAX,
   ORDER_ITEMS_MAX,
   ORDER_NOTES_MAX,
+  ORDER_STYLE_NOTES_MAX,
 } from "../../src/modules/order/validation.ts";
 
 // Prepare a request body whose every string character and object key uses the
@@ -57,7 +60,12 @@ const maximumCreate = {
   items: Array.from({ length: ORDER_ITEMS_MAX }, item),
 };
 const maximumAdd = item();
-const maximumUpdate = { ...item(), revision: 2147483647 };
+const maximumUpdate = {
+  ...item(),
+  fabricNotes: text(ORDER_FABRIC_NOTES_MAX),
+  styleNotes: text(ORDER_STYLE_NOTES_MAX),
+  revision: 2147483647,
+};
 
 test("the maximum escaped order creation payload fits the 320 KiB create limit", () => {
   const normal = bytes(JSON.stringify(maximumCreate));
@@ -70,7 +78,7 @@ test("the maximum escaped order creation payload fits the 320 KiB create limit",
   assert.ok(escaped <= ORDER_CREATE_JSON_BODY_LIMIT);
 });
 
-test("the maximum escaped single-item payloads fit the 20 KiB item limit", () => {
+test("the maximum escaped single-item payloads fit their approved limits", () => {
   const addNormal = bytes(JSON.stringify(maximumAdd));
   const addEscaped = bytes(maximalJson(maximumAdd));
   const updateEscaped = bytes(maximalJson(maximumUpdate));
@@ -79,10 +87,13 @@ test("the maximum escaped single-item payloads fit the 20 KiB item limit", () =>
   assert.ok(addNormal < DEFAULT_JSON_BODY_LIMIT);
   assert.ok(addEscaped > DEFAULT_JSON_BODY_LIMIT);
   assert.equal(addEscaped, 16_255);
-  assert.equal(updateEscaped, 16_317);
+  assert.equal(updateEscaped, 28_455);
   assert.equal(ORDER_ITEM_JSON_BODY_LIMIT, 20 * 1024);
   assert.ok(addEscaped <= ORDER_ITEM_JSON_BODY_LIMIT);
-  assert.ok(updateEscaped <= ORDER_ITEM_JSON_BODY_LIMIT);
+  // Persisted items add two 1,000-character notes and need the larger 32 KiB
+  // boundary; the add-item limit deliberately remains unchanged.
+  assert.ok(updateEscaped > ORDER_ITEM_JSON_BODY_LIMIT);
+  assert.ok(updateEscaped <= ORDER_ITEM_UPDATE_JSON_BODY_LIMIT);
 });
 
 test("existing global and measurement body limits remain unchanged", () => {

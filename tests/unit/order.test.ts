@@ -18,6 +18,7 @@ import {
   handleOrdersRequest,
   ORDER_CREATE_JSON_BODY_LIMIT,
   ORDER_ITEM_JSON_BODY_LIMIT,
+  ORDER_ITEM_UPDATE_JSON_BODY_LIMIT,
 } from "../../src/modules/order/handler.ts";
 import { addClothingItem, orderProfile, updateClothingItem } from "../../src/modules/order/service.ts";
 import {
@@ -165,6 +166,42 @@ test("draft updates require a revision and can clear optional values", () => {
   assert.equal("measurementVersionId" in untouched, false);
 });
 
+test("fabric and style notes are editable only on persisted items and can be cleared", () => {
+  const fabric = "f".repeat(1000);
+  const style = "s".repeat(1000);
+  const accepted = orderItemUpdateSchema.parse({
+    revision: 3,
+    fabricNotes: fabric,
+    styleNotes: style,
+  });
+  assert.equal(accepted.fabricNotes, fabric);
+  assert.equal(accepted.styleNotes, style);
+
+  const cleared = orderItemUpdateSchema.parse({
+    revision: 3,
+    fabricNotes: "",
+    styleNotes: null,
+  });
+  assert.equal(cleared.fabricNotes, null);
+  assert.equal(cleared.styleNotes, null);
+
+  assert.equal(orderItemUpdateSchema.safeParse({ revision: 3, fabricNotes: "f".repeat(1001) }).success, false);
+  assert.equal(orderItemUpdateSchema.safeParse({ revision: 3, styleNotes: "s".repeat(1001) }).success, false);
+
+  // Notes are not accepted while creating an order or adding an item.
+  assert.equal(
+    orderItemCreateSchema.safeParse({ description: "Shirt", fabricNotes: "Cotton" }).success,
+    false,
+  );
+  assert.equal(
+    orderCreateSchema.safeParse({
+      customerId: "customer-1",
+      items: [{ description: "Shirt", styleNotes: "Relaxed" }],
+    }).success,
+    false,
+  );
+});
+
 test("draft totals use exact decimal arithmetic and expose incomplete subtotals", () => {
   const complete = orderProfile(
     order([item("0.10"), item("0.20"), item("0.30")]) as never,
@@ -310,7 +347,12 @@ const limitDependencies = (database: () => unknown) => ({
 test("order endpoints accept the exact scoped limit and reject one extra byte before database access", async () => {
   const createBody = { customerId: "customer-1", items: [validItem] };
   const itemBody = { ...validItem, notes: "A fitting note." };
-  const updateBody = { revision: 0, description: "Updated draft" };
+  const updateBody = {
+    revision: 0,
+    description: "Updated draft",
+    fabricNotes: "A textured cotton.",
+    styleNotes: "A relaxed long-sleeve cut.",
+  };
 
   // Exactly at the boundary: the request is read and then rejected by normal
   // authorization because no customer or order exists in the stub.
@@ -331,7 +373,7 @@ test("order endpoints accept the exact scoped limit and reject one extra byte be
   );
   assert.equal(
     (await handleOrderItemRequest(
-      bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, ORDER_ITEM_JSON_BODY_LIMIT)),
+      bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, ORDER_ITEM_UPDATE_JSON_BODY_LIMIT)),
       limitDependencies(reachableDatabase),
       "order-1",
       "item-1",
@@ -359,6 +401,16 @@ test("order endpoints accept the exact scoped limit and reject one extra byte be
   assert.equal(
     (await handleOrderItemRequest(
       bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, 9000)),
+      limitDependencies(reachableDatabase),
+      "order-1",
+      "item-1",
+    )).status,
+    404,
+  );
+  // The persisted-item PATCH limit is 32 KiB, so a 25 KiB update is still read.
+  assert.equal(
+    (await handleOrderItemRequest(
+      bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, 25 * 1024)),
       limitDependencies(reachableDatabase),
       "order-1",
       "item-1",
@@ -397,7 +449,7 @@ test("order endpoints accept the exact scoped limit and reject one extra byte be
   let updateDatabaseCalls = 0;
   assert.equal(
     (await handleOrderItemRequest(
-      bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, ORDER_ITEM_JSON_BODY_LIMIT + 1)),
+      bodyRequest("PATCH", "/api/orders/order-1/items/item-1", paddedBody(updateBody, ORDER_ITEM_UPDATE_JSON_BODY_LIMIT + 1)),
       limitDependencies(() => {
         updateDatabaseCalls += 1;
         throw new Error("database must not be accessed");

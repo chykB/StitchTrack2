@@ -5,6 +5,8 @@ export const ORDER_ITEMS_MIN = 1;
 export const ORDER_ITEMS_MAX = 20;
 export const ORDER_DESCRIPTION_MAX = 500;
 export const ORDER_NOTES_MAX = 2000;
+export const ORDER_FABRIC_NOTES_MAX = 1000;
+export const ORDER_STYLE_NOTES_MAX = 1000;
 export const ORDER_PRICE_MAX = "9999999999.99";
 
 const IDENTIFIER = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -93,6 +95,8 @@ export const orderCreateSchema = z.object({
 const itemUpdateFields = {
   description: description.optional(),
   notes: updateOptionalText(ORDER_NOTES_MAX),
+  fabricNotes: updateOptionalText(ORDER_FABRIC_NOTES_MAX),
+  styleNotes: updateOptionalText(ORDER_STYLE_NOTES_MAX),
   price: updateOptionalPrice,
   deliveryDate: updateOptionalCalendarDate,
   measurementVersionId: updateOptionalIdentifier,
@@ -100,7 +104,7 @@ const itemUpdateFields = {
 };
 
 export const orderItemUpdateSchema = z.object(itemUpdateFields).strict().superRefine((value, context) => {
-  const editable = ["description", "notes", "price", "deliveryDate", "measurementVersionId"];
+  const editable = ["description", "notes", "fabricNotes", "styleNotes", "price", "deliveryDate", "measurementVersionId"];
   if (!editable.some((field) => value[field as keyof typeof value] !== undefined)) {
     context.addIssue({ code: "custom", path: [], message: "Supply at least one clothing item field to update." });
   }

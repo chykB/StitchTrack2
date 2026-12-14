@@ -108,6 +108,8 @@ export function clothingItemProfile(item: ItemWithMeasurement): ClothingItemProf
     id: item.id,
     description: item.description,
     notes: item.notes,
+    fabricNotes: item.fabricNotes,
+    styleNotes: item.styleNotes,
     proposedPrice: item.price !== null ? item.price.toFixed(2) : null,
     proposedDeliveryDate: item.deliveryDate ? formatCalendarDate(item.deliveryDate) : null,
     measurementVersion: item.measurementVersion ? measurementProfile(item.measurementVersion) : null,
@@ -290,6 +292,8 @@ export async function updateClothingItem(
   };
   if (data.description !== undefined) changes.description = data.description;
   if (data.notes !== undefined) changes.notes = data.notes;
+  if (data.fabricNotes !== undefined) changes.fabricNotes = data.fabricNotes;
+  if (data.styleNotes !== undefined) changes.styleNotes = data.styleNotes;
   if (data.price !== undefined) changes.price = data.price;
   if (data.deliveryDate !== undefined) {
     changes.deliveryDate = data.deliveryDate ? parseCalendarDate(data.deliveryDate) : null;

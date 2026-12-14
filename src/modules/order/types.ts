@@ -11,6 +11,8 @@ export type ClothingItemProfile = {
   id: string;
   description: string;
   notes: string | null;
+  fabricNotes: string | null;
+  styleNotes: string | null;
   proposedPrice: string | null;
   proposedDeliveryDate: string | null;
   measurementVersion: {

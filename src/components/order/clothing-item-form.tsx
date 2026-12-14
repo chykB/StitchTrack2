@@ -7,7 +7,9 @@ import {
   orderItemCreateSchema,
   orderItemUpdateSchema,
   ORDER_DESCRIPTION_MAX,
+  ORDER_FABRIC_NOTES_MAX,
   ORDER_NOTES_MAX,
+  ORDER_STYLE_NOTES_MAX,
 } from "@/modules/order/validation";
 import { MEASUREMENT_UNIT_LABELS } from "@/modules/measurement/validation";
 import { formatMeasurementDate } from "@/modules/measurement/format";
@@ -31,6 +33,8 @@ export function ClothingItemForm({
   const submitting = useRef(false);
   const [description, setDescription] = useState(item?.description ?? "");
   const [notes, setNotes] = useState(item?.notes ?? "");
+  const [fabricNotes, setFabricNotes] = useState(item?.fabricNotes ?? "");
+  const [styleNotes, setStyleNotes] = useState(item?.styleNotes ?? "");
   const [price, setPrice] = useState(item?.proposedPrice ?? "");
   const [deliveryDate, setDeliveryDate] = useState(item?.proposedDeliveryDate ?? "");
   const [measurementVersionId, setMeasurementVersionId] = useState(item?.measurementVersion?.id ?? "");
@@ -44,6 +48,8 @@ export function ClothingItemForm({
   function reset() {
     setDescription("");
     setNotes("");
+    setFabricNotes("");
+    setStyleNotes("");
     setPrice("");
     setDeliveryDate("");
     setMeasurementVersionId("");
@@ -56,7 +62,7 @@ export function ClothingItemForm({
 
     const fields = { description, notes, price, deliveryDate, measurementVersionId };
     const parsed = editing
-      ? orderItemUpdateSchema.safeParse({ ...fields, revision })
+      ? orderItemUpdateSchema.safeParse({ ...fields, fabricNotes, styleNotes, revision })
       : orderItemCreateSchema.safeParse(fields);
     setMessage("");
     setIssues({});
@@ -189,6 +195,60 @@ export function ClothingItemForm({
             </span>
           )}
         </div>
+
+        {editing && (
+          <>
+            <div className={workspace.field}>
+              <label htmlFor="order-item-fabric-notes">Fabric notes (optional)</label>
+              <textarea
+                id="order-item-fabric-notes"
+                name="fabricNotes"
+                value={fabricNotes}
+                onChange={(event) => setFabricNotes(event.target.value)}
+                maxLength={ORDER_FABRIC_NOTES_MAX}
+                rows={3}
+                aria-invalid={Boolean(issues.fabricNotes)}
+                aria-describedby={
+                  issues.fabricNotes ? "order-item-fabric-notes-error" : "order-item-fabric-notes-hint"
+                }
+              />
+              <span className={workspace.muted} id="order-item-fabric-notes-hint">
+                Describe the selected fabric. Up to {ORDER_FABRIC_NOTES_MAX} characters. Clear the field to remove
+                the note.
+              </span>
+              {issues.fabricNotes && (
+                <span className={workspace.errorText} id="order-item-fabric-notes-error">
+                  {issues.fabricNotes}
+                </span>
+              )}
+            </div>
+
+            <div className={workspace.field}>
+              <label htmlFor="order-item-style-notes">Style notes (optional)</label>
+              <textarea
+                id="order-item-style-notes"
+                name="styleNotes"
+                value={styleNotes}
+                onChange={(event) => setStyleNotes(event.target.value)}
+                maxLength={ORDER_STYLE_NOTES_MAX}
+                rows={3}
+                aria-invalid={Boolean(issues.styleNotes)}
+                aria-describedby={
+                  issues.styleNotes ? "order-item-style-notes-error" : "order-item-style-notes-hint"
+                }
+              />
+              <span className={workspace.muted} id="order-item-style-notes-hint">
+                Describe the intended design or styling. Up to {ORDER_STYLE_NOTES_MAX} characters. Clear the field
+                to remove the note.
+              </span>
+              {issues.styleNotes && (
+                <span className={workspace.errorText} id="order-item-style-notes-error">
+                  {issues.styleNotes}
+                </span>
+              )}
+            </div>
+          </>
+        )}
 
         <div className={workspace.field}>
           <label htmlFor="order-item-price">Proposed price in naira (optional)</label>

@@ -157,6 +157,79 @@
   color: var(--stitchtrack-color-error);
 }
 
+.imageSection {
+  display: grid;
+  gap: 1rem;
+}
+
+.imageGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+
+.imagePanel {
+  display: grid;
+  gap: .75rem;
+  align-content: start;
+  padding: 1rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: .75rem;
+  background: var(--stitchtrack-color-surface);
+  min-width: 0;
+}
+
+.imagePanel h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.imagePreview {
+  display: grid;
+  gap: .35rem;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 22rem;
+  object-fit: contain;
+  border-radius: .5rem;
+  background: var(--stitchtrack-color-surface-container-low);
+}
+
+.operationList {
+  padding: 1rem;
+  border-left: 3px solid var(--stitchtrack-color-primary);
+  background: var(--stitchtrack-color-surface-container-low);
+}
+
+.operationList h3 {
+  margin: 0 0 .5rem;
+  font-size: 1rem;
+}
+
+.operationList ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.linkButton {
+  font: inherit;
+  color: var(--stitchtrack-color-primary);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.linkButton:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
 @media (max-width: 640px) {
   .itemFields {
     grid-template-columns: 1fr;

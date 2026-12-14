@@ -44,6 +44,8 @@ function rejectQuery(url: URL) {
 // the order endpoints so other routes keep the established 8 KB default.
 export const ORDER_CREATE_JSON_BODY_LIMIT = 320 * 1024;
 export const ORDER_ITEM_JSON_BODY_LIMIT = 20 * 1024;
+// Persisted items also accept the two 1,000-character fabric and style notes.
+export const ORDER_ITEM_UPDATE_JSON_BODY_LIMIT = 32 * 1024;
 
 async function readBody(request: Request, limit: number) {
   try {
@@ -129,7 +131,7 @@ export function handleOrderItemRequest(
 
     const session = await dependencies.session(request.headers);
     requireVerifiedIdentity(session);
-    const input = method === "PATCH" ? await readBody(request, ORDER_ITEM_JSON_BODY_LIMIT) : undefined;
+    const input = method === "PATCH" ? await readBody(request, ORDER_ITEM_UPDATE_JSON_BODY_LIMIT) : undefined;
     const database = dependencies.database();
 
     if (method === "GET") {

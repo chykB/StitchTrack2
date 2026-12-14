@@ -13,7 +13,9 @@ import {
 import { formatNaira, formatOrderTimestamp } from "@/modules/order/format";
 import { MEASUREMENT_UNIT_LABELS } from "@/modules/measurement/validation";
 import { formatMeasurementDate } from "@/modules/measurement/format";
+import { itemImageState } from "@/modules/image/service";
 import { ClothingItemForm } from "@/components/order/clothing-item-form";
+import { ClothingItemImages } from "@/components/order/clothing-item-images";
 import workspace from "@/components/business/workspace.module.css";
 import styles from "@/components/order/order.module.css";
 
@@ -35,6 +37,10 @@ export default async function ClothingItemDetails({
   const profile = orderProfile(order);
   const detail = clothingItemDetailProfile(item);
   const measurementOptions = await listMeasurementOptions(database, session, profile.customer.id);
+  const images = await itemImageState(database, session, profile.id, detail.id).catch((error: unknown) => {
+    if (error instanceof RequestError && error.status === 404) notFound();
+    throw error;
+  });
 
   return (
     <>
@@ -55,6 +61,10 @@ export default async function ClothingItemDetails({
           <dd>{detail.description}</dd>
           <dt>Notes</dt>
           <dd className={workspace.notes}>{detail.notes || "No notes"}</dd>
+          <dt>Fabric notes</dt>
+          <dd className={workspace.notes}>{detail.fabricNotes || "No fabric notes"}</dd>
+          <dt>Style notes</dt>
+          <dd className={workspace.notes}>{detail.styleNotes || "No style notes"}</dd>
           <dt>Proposed price</dt>
           <dd>
             {detail.proposedPrice
@@ -104,6 +114,11 @@ export default async function ClothingItemDetails({
             </p>
           </>
         )}
+      </section>
+
+      <section className={workspace.card} aria-labelledby="item-images-heading">
+        <h2 id="item-images-heading">Fabric and style pictures</h2>
+        <ClothingItemImages orderId={profile.id} itemId={detail.id} initialState={images} />
       </section>
 
       <section className={workspace.card} aria-labelledby="edit-item-heading">

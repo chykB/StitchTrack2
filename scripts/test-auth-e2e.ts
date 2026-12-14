@@ -12,6 +12,9 @@ const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "test", STITCHTRACK_A
   STITCHTRACK_E2E_DEVELOPMENT_URL: process.env.DATABASE_URL!, DATABASE_URL: target.connectionString,
   STITCHTRACK_E2E_MAIL_DIR: directory, STITCHTRACK_E2E_MAIL_KEY: randomBytes(32).toString("hex"),
   BETTER_AUTH_URL: "http://localhost:3000", BETTER_AUTH_SECRET: randomBytes(48).toString("hex"),
+  // Task 09 browser coverage uses the controlled in-process provider. The fake
+  // driver is refused outside local development and automated test execution.
+  IMAGE_STORAGE_DRIVER: "fake", IMAGE_STORAGE_ENV: "test",
   SMTP_HOST: "smtp.gmail.com", SMTP_PORT: "465", SMTP_SECURE: "true", SMTP_USER: "synthetic@example.invalid",
   SMTP_APP_PASSWORD: "synthetic-mocked-only", SMTP_FROM: "StitchTrack <synthetic@example.invalid>" };
 try {

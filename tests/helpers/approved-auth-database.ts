@@ -83,3 +83,32 @@ export async function resetSignInRateLimit(db: ApprovedAuthDatabase) {
   if (!approvedClients.has(db)) throw new Error("Sign-in rate-limit reset requires an approved test database client.");
   return db.rateLimit.deleteMany(signInRateLimitCleanup());
 }
+
+export const VERIFY_EMAIL_RATE_LIMIT_KEY =
+  "127.0.0.1|/email-otp/verify-email";
+
+export function verifyEmailRateLimitCleanup() {
+  return { where: { key: VERIFY_EMAIL_RATE_LIMIT_KEY } };
+}
+
+export function assertVerifyEmailRateLimitResetAllowed() {
+  if (process.env.VERCEL || process.env.STAGING_DATABASE_HOST) {
+    throw new Error(
+      "Email verification rate-limit reset is refused outside the approved local test database.",
+    );
+  }
+}
+
+export async function resetVerifyEmailRateLimit(
+  db: ApprovedAuthDatabase,
+) {
+  assertVerifyEmailRateLimitResetAllowed();
+
+  if (!approvedClients.has(db)) {
+    throw new Error(
+      "Email verification rate-limit reset requires an approved test database client.",
+    );
+  }
+
+  return db.rateLimit.deleteMany(verifyEmailRateLimitCleanup());
+}

@@ -3,7 +3,7 @@ import { randomUUID, createDecipheriv } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
-import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
+import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit, resetVerifyEmailRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
 
 const env = process.env;
 const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
@@ -40,6 +40,7 @@ async function registerAndCreateBusiness(page: Page, db: ApprovedAuthDatabase, e
   const verificationForm = page.locator("form").filter({ has: page.getByLabel("Six-digit code") });
   await verificationForm.getByLabel("Email address").fill(email);
   await verificationForm.getByLabel("Six-digit code").fill(otp);
+  await resetVerifyEmailRateLimit(db);
   await verificationForm.getByRole("button", { name: "Verify email", exact: true }).click();
   await expect(verificationForm.getByRole("status")).toContainText("Email verified");
   await page.getByRole("link", { name: "Back to sign in" }).click();
@@ -185,10 +186,13 @@ test("measurement history records immutable versions and protects pre-hydration 
     await expect(page.getByText("98.50 cm", { exact: true })).toBeVisible();
 
     const correction = page.getByRole("form", { name: "Record measurements", exact: true });
+    await expect(correction.getByRole("button", { name: "Save measurement version", exact: true })).toBeEnabled();
+    await expect(correction).toHaveAttribute("aria-busy", "false");
     await formUnit(correction).selectOption("INCHES");
     await formEntryName(correction, 1).fill("Waist");
     await formEntryValue(correction, 1).fill("32.25");
     await formNote(correction).fill("Synthetic correction.");
+    await expect(formUnit(correction)).toHaveValue("INCHES");
     await formEntryValue(correction, 1).press("Enter");
     await expect(correction.getByRole("status")).toContainText("Measurement version saved");
     await expect(page.getByRole("heading", { name: "Version 2", exact: true })).toBeVisible();

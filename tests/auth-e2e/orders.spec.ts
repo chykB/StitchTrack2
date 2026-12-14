@@ -3,7 +3,7 @@ import { randomUUID, createDecipheriv } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
-import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
+import { openApprovedAuthDatabase, resetSignInRateLimit, resetSignupRateLimit, resetVerifyEmailRateLimit, type ApprovedAuthDatabase } from "../helpers/approved-auth-database.ts";
 
 const env = process.env;
 const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
@@ -33,6 +33,7 @@ async function registerAndCreateBusiness(page: Page, db: ApprovedAuthDatabase, e
   const verificationForm = page.locator("form").filter({ has: page.getByLabel("Six-digit code") });
   await verificationForm.getByLabel("Email address").fill(email);
   await verificationForm.getByLabel("Six-digit code").fill(otp);
+  await resetVerifyEmailRateLimit(db);
   await verificationForm.getByRole("button", { name: "Verify email", exact: true }).click();
   await expect(verificationForm.getByRole("status")).toContainText("Email verified");
   await page.getByRole("link", { name: "Back to sign in" }).click();
@@ -188,7 +189,7 @@ test("draft orders manage clothing items and protect pre-hydration forms", async
     const editForm = page.getByRole("form", { name: "Edit draft clothing item", exact: true });
     await expect(editForm.getByLabel("Description", { exact: false })).toHaveValue("Synthetic two-piece suit");
     await editForm.getByLabel("Proposed price in naira (optional)", { exact: false }).fill("120.00");
-    await editForm.getByLabel("Notes (optional)", { exact: false }).fill("");
+    await editForm.getByLabel("Notes (optional)", { exact: true }).fill("");
     await editForm.getByRole("button", { name: "Save draft clothing item", exact: true }).click();
     await expect(editForm.getByRole("status")).toContainText("Draft clothing item saved");
     await expect(editForm.getByText("Draft clothing item saved", { exact: false })).toBeVisible();

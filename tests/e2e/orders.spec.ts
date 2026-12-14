@@ -63,4 +63,34 @@ test("anonymous visitors cannot open order pages or the order API", async ({ pag
   });
   expect(unsupportedItem.status()).toBe(405);
   expect(unsupportedItem.headers()["cache-control"]).toBe("no-store");
+
+  // Private pictures are never readable without a verified tailor session, even
+  // through guessed identifiers. Authorization runs before any database lookup.
+  for (const path of [
+    "/api/orders/guessed-order/items/guessed-item/images",
+    "/api/orders/guessed-order/items/guessed-item/images/fabric/preview",
+    "/api/orders/guessed-order/items/guessed-item/images/style/original",
+    "/api/orders/guessed-order/items/guessed-item/images/operations/guessed-operation",
+  ]) {
+    const response = await request.get(path);
+    expect(response.status()).toBe(401);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+  }
+  const anonymousUpload = await request.post("/api/orders/guessed-order/items/guessed-item/images", {
+    headers: { origin: "http://localhost:3000" },
+  });
+  expect(anonymousUpload.status()).toBe(401);
+  expect(anonymousUpload.headers()["cache-control"]).toBe("no-store");
+  const anonymousReconcile = await request.post("/api/orders/guessed-order/items/guessed-item/images/operations/guessed-operation/reconcile", {
+    headers: { origin: "http://localhost:3000" },
+  });
+  expect(anonymousReconcile.status()).toBe(401);
+  expect(anonymousReconcile.headers()["cache-control"]).toBe("no-store");
+  const unsupportedImageMethod = await request.put("/api/orders/guessed-order/items/guessed-item/images", {
+    headers: { origin: "http://localhost:3000" },
+    data: {},
+  });
+  expect(unsupportedImageMethod.status()).toBe(405);
+  expect(unsupportedImageMethod.headers()["cache-control"]).toBe("no-store");
+  expect((await request.get("/api/orders/guessed-order/items/guessed-item/images?kind=fabric")).status()).toBe(400);
 });
