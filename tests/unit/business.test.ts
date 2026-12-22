@@ -9,7 +9,7 @@ import { handleBusinessRequest } from "../../src/modules/business/handler.ts";
 import type { VerifiedSessionInput } from "../../src/modules/auth/identity.ts";
 const input = { name: "Synthetic studio", contactEmail: "studio@example.invalid" };
 const full = { ...input, phone: null, timezone: "Africa/Lagos" };
-const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000) } });
+const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" } });
 const status = (code: number) => (error: unknown) => error instanceof RequestError && error.status === code;
 // In-memory delegate exercises domain decisions; real constraint races are separately guarded.
 function fixture() {

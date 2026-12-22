@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, isSameOriginMutation, readJsonBody } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 import { createMeasurement, listMeasurements, measurementProfile } from "./service.ts";
 
 type Dependencies = {
@@ -46,7 +46,7 @@ export function handleMeasurementRequest(
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
 
     let input: unknown;
     if (method === "POST") {

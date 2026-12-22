@@ -313,6 +313,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
       if (orderId) await db.order.deleteMany({ where: { id: orderId } });
       if (customerId) await db.customer.deleteMany({ where: { id: customerId } });
       if (businessId) await db.business.deleteMany({ where: { id: businessId } });
+      if (ownerId) await db.tailorEnrollment.deleteMany({ where: { userId: ownerId } });
       if (ownerId) await db.user.deleteMany({ where: { id: ownerId } });
     } catch {
       /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */
@@ -444,6 +445,7 @@ test("the complete M2 journey creates a customer, measurement, multi-item order 
         await db.customer.deleteMany({ where: { id: customerId } });
       }
       if (businessId) await db.business.deleteMany({ where: { id: businessId } });
+      if (ownerId) await db.tailorEnrollment.deleteMany({ where: { userId: ownerId } });
       if (ownerId) await db.user.deleteMany({ where: { id: ownerId } });
     } catch {
       /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */

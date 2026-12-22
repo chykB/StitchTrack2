@@ -305,6 +305,7 @@ test("draft orders manage clothing items and protect pre-hydration forms", async
       await db.measurementVersion.deleteMany({ where: { customerId: { in: customers } } });
       await db.customer.deleteMany({ where: { id: { in: customers } } });
       await db.business.deleteMany({ where: { id: { in: [businessId, foreignBusinessId].filter(Boolean) } } });
+      await db.tailorEnrollment.deleteMany({ where: { userId: { in: [ownerId, foreignUserId].filter(Boolean) } } });
       await db.user.deleteMany({ where: { id: { in: [ownerId, foreignUserId].filter(Boolean) } } });
     } catch {
       /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */

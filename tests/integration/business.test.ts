@@ -9,7 +9,7 @@ const { handleBusinessRequest } = await import("../../src/modules/business/handl
 const { requireBusinessOwner } = await import("../../src/modules/business/authorization.ts");
 const { RequestError } = await import("../../src/lib/request.ts");
 const ids = [randomUUID(), randomUUID(), randomUUID()];
-const identity = (id = ids[0], verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000) } });
+const identity = (id = ids[0], verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" } });
 const status = (code: number) => (error: unknown) => error instanceof RequestError && error.status === code;
 const profile = { name: "Synthetic business integration", contactEmail: "business-" + ids[0] + "@example.invalid", phone: null, timezone: "Africa/Lagos" };
 let stage = "migrated owner index state"; let failed = false;

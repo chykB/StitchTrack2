@@ -1,5 +1,10 @@
+import { createHmac } from "node:crypto";
 import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
 import type { PrismaClient } from "../../src/generated/prisma/client.ts";
+import {
+  CLIENT_ISSUE_LIMIT_RULES,
+  CLIENT_VERIFY_LIMIT_RULES,
+} from "../../src/modules/client-auth/policy.ts";
 
 // Better Auth builds its limiter key as `${normalizedIp}|${normalizedPath}`.
 // In development and test the installed implementation falls back to the
@@ -111,4 +116,123 @@ export async function resetVerifyEmailRateLimit(
   }
 
   return db.rateLimit.deleteMany(verifyEmailRateLimitCleanup());
+}
+
+// Better Auth's built-in sign-out rule is 10 requests per 60 seconds for the
+// same IP and path. Guarded browser fixtures share this localhost bucket.
+export const SIGN_OUT_RATE_LIMIT_KEY = "127.0.0.1|/sign-out";
+
+export function signOutRateLimitCleanup() {
+  return { where: { key: SIGN_OUT_RATE_LIMIT_KEY } };
+}
+
+export function assertSignOutRateLimitResetAllowed() {
+  if (process.env.VERCEL || process.env.STAGING_DATABASE_HOST) {
+    throw new Error(
+      "Sign-out rate-limit reset is refused outside the approved local test database.",
+    );
+  }
+}
+
+export async function resetSignOutRateLimit(db: ApprovedAuthDatabase) {
+  assertSignOutRateLimitResetAllowed();
+
+  if (!approvedClients.has(db)) {
+    throw new Error(
+      "Sign-out rate-limit reset requires an approved test database client.",
+    );
+  }
+
+  return db.rateLimit.deleteMany(signOutRateLimitCleanup());
+}
+
+// Client challenge limits hash the email and IP subjects with the application
+// secret. In development and test the browser's IP falls back to localhost, so
+// every client challenge journey shares the exact "ip:127.0.0.1" subjects.
+export const CLIENT_CHALLENGE_LOCAL_IP = "127.0.0.1";
+
+function clientChallengeLimitKey(
+  secret: string,
+  scope: string,
+  subject: string,
+) {
+  return (
+    "email:" +
+    createHmac("sha256", secret)
+      .update(scope + ":" + subject.toLowerCase())
+      .digest("hex")
+  );
+}
+
+// Derives only the exact keys for one synthetic email and the fallback
+// localhost IP across the approved issue and verification rules.
+export function clientChallengeRateLimitKeys(secret: string, email: string) {
+  if (!secret) {
+    throw new Error(
+      "Client challenge rate-limit reset requires BETTER_AUTH_SECRET.",
+    );
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) {
+    throw new Error(
+      "Client challenge rate-limit reset requires one email address.",
+    );
+  }
+  const keys = new Set<string>();
+  for (const rule of [
+    ...CLIENT_ISSUE_LIMIT_RULES,
+    ...CLIENT_VERIFY_LIMIT_RULES,
+  ]) {
+    const subject =
+      rule.subject === "email"
+        ? "email:" + normalizedEmail
+        : "ip:" + CLIENT_CHALLENGE_LOCAL_IP;
+    keys.add(clientChallengeLimitKey(secret, rule.scope, subject));
+  }
+  return [...keys];
+}
+
+// One exact-key predicate per derived bucket; never a pattern or table delete.
+export function clientChallengeRateLimitCleanups(
+  secret: string,
+  email: string,
+) {
+  return clientChallengeRateLimitKeys(secret, email).map((key) => ({
+    where: { key },
+  }));
+}
+
+export function assertClientChallengeRateLimitResetAllowed() {
+  if (process.env.VERCEL || process.env.STAGING_DATABASE_HOST) {
+    throw new Error(
+      "Client challenge rate-limit reset is refused outside the approved local test database.",
+    );
+  }
+}
+
+export async function resetClientChallengeRateLimits(
+  db: ApprovedAuthDatabase,
+  email: string,
+) {
+  assertClientChallengeRateLimitResetAllowed();
+
+  if (!approvedClients.has(db)) {
+    throw new Error(
+      "Client challenge rate-limit reset requires an approved test database client.",
+    );
+  }
+
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    throw new Error(
+      "Client challenge rate-limit reset requires BETTER_AUTH_SECRET.",
+    );
+  }
+
+  let count = 0;
+  for (const cleanup of clientChallengeRateLimitCleanups(secret, email)) {
+    const deleted = await db.rateLimit.deleteMany(cleanup);
+    count += deleted.count;
+  }
+  return { count };
 }

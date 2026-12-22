@@ -10,7 +10,7 @@ const { handleCustomerRequest, handleCustomerSearchRequest } = await import("../
 const { RequestError } = await import("../../src/lib/request.ts");
 
 const ids = [randomUUID(), randomUUID(), randomUUID()];
-const identity = (id = ids[0], verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000) } });
+const identity = (id = ids[0], verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" } });
 const status = (code: number) => (error: unknown) => error instanceof RequestError && error.status === code;
 const sharedEmail = "customer-" + ids[0] + "@example.invalid";
 const sharedPhone = "+234 801 000 0000";

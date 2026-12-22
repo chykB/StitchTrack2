@@ -9,6 +9,10 @@ import { getAuthConfig } from "../../src/modules/auth/config.ts";
 import { smtpOptions, recoveryEmail, verificationEmail } from "../../src/modules/auth/email.ts";
 import { handleAuthRequest } from "../../src/modules/auth/handler.ts";
 import { consumeEmailLimit } from "../../src/modules/auth/email-limits.ts";
+import {
+  isConflictingSession,
+  SESSION_SWITCH_MESSAGE,
+} from "../../src/modules/auth/session-switch.ts";
 
 test("registration requires explicit Terms acceptance and stores server-owned evidence", async () => {
   const f = authFixture();
@@ -18,6 +22,7 @@ test("registration requires explicit Terms acceptance and stores server-owned ev
   assert.equal(f.records.user[0].termsVersion, TERMS_VERSION);
   assert.ok(f.records.user[0].termsAcceptedAt instanceof Date);
   assert.equal(f.records.user[0].emailVerified, false);
+  assert.equal(f.enrollments.has(String(f.records.user[0].id)), true);
   assert.equal(f.records.session.length, 0);
   assert.match(String(f.records.account[0].password), /^\$argon2id\$v=19\$m=65536,t=3,p=1\$/);
   assert.equal(f.messages.length, 1);
@@ -78,6 +83,7 @@ test("unverified users cannot log in or change settings; verified sessions expir
   assert.deepEqual(await login.clone().json(), { success: true });
   const cookie = cookies(login); assert.match(login.headers.get("set-cookie")!, /HttpOnly/i); assert.match(login.headers.get("set-cookie")!, /SameSite=Lax/i);
   const session = await f.session(cookie); assert.ok(session);
+  assert.equal(session.session.capability, "TAILOR");
   assert.equal(session.session.expiresAt.getTime() - session.session.createdAt.getTime(), SESSION_SECONDS * 1000);
   const before = f.records.session[0].expiresAt;
   f.records.session[0].updatedAt = new Date(Date.now() - 172_800_000);
@@ -127,6 +133,242 @@ test("route boundary rejects forged origins, unsafe redirects, unsupported OTP p
   const failure = await handleAuthRequest(new Request(TEST_ORIGIN + "/api/auth/sign-out", { method: "POST", headers: { origin: TEST_ORIGIN, "content-type": "application/json" }, body: "{}" }), () => ({ handler: async () => new Response('{"token":"sensitive","error":"raw credential"}', { status: 500 }) }) as never, TEST_ORIGIN);
   assert.equal(failure.status, 503); assert.ok(!(await failure.text()).includes("credential"));
 });
+test("authentication cookies are forwarded only for successful Better Auth results", async () => {
+  const fake = (status: number) => ({ handler: async () => new Response(null, { status, headers: { "set-cookie": "session=synthetic-token; Path=/; HttpOnly" } }) }) as never;
+  const request = () => new Request(TEST_ORIGIN + "/api/auth/sign-out", { method: "POST", headers: { origin: TEST_ORIGIN, "content-type": "application/json" }, body: "{}" });
+  const success = await handleAuthRequest(request(), () => fake(200), TEST_ORIGIN);
+  assert.equal(success.status, 200);
+  assert.equal(success.headers.getSetCookie().length, 1);
+  for (const status of [400, 429, 503]) {
+    const failure = await handleAuthRequest(request(), () => fake(status), TEST_ORIGIN);
+    assert.equal(failure.status, status);
+    assert.equal(failure.headers.getSetCookie().length, 0);
+  }
+});
+
+test("session-switching policy compares normalized identity and capability for active sessions", () => {
+  const now = 1_800_000_000_000;
+  const targetTailor = {
+    email: "tailor@example.invalid",
+    capability: "TAILOR" as const,
+  };
+  const targetClient = {
+    email: "tailor@example.invalid",
+    capability: "CLIENT" as const,
+  };
+  const active = (
+    capability: string,
+    email: string | undefined = "Tailor@Example.Invalid",
+    expiresAt = new Date(now + 60_000),
+  ) => ({
+    user: email === undefined ? {} : { email },
+    session: { capability, expiresAt },
+  });
+  assert.equal(isConflictingSession(null, targetTailor, now), false);
+  assert.equal(isConflictingSession(undefined, targetTailor, now), false);
+  assert.equal(
+    isConflictingSession(
+      { user: { email: "tailor@example.invalid" }, session: null },
+      targetTailor,
+      now,
+    ),
+    false,
+  );
+  assert.equal(isConflictingSession(active("TAILOR"), targetTailor, now), false);
+  assert.equal(isConflictingSession(active("CLIENT"), targetClient, now), false);
+  assert.equal(
+    isConflictingSession(
+      active("TAILOR", " tailor@EXAMPLE.invalid "),
+      targetTailor,
+      now,
+    ),
+    false,
+  );
+  assert.equal(isConflictingSession(active("TAILOR"), targetClient, now), true);
+  assert.equal(isConflictingSession(active("CLIENT"), targetTailor, now), true);
+  assert.equal(
+    isConflictingSession(
+      active("TAILOR", "other@example.invalid"),
+      targetTailor,
+      now,
+    ),
+    true,
+  );
+  assert.equal(
+    isConflictingSession(
+      active("CLIENT", "other@example.invalid"),
+      targetClient,
+      now,
+    ),
+    true,
+  );
+  assert.equal(
+    isConflictingSession(
+      {
+        user: {},
+        session: { capability: "TAILOR", expiresAt: new Date(now + 60_000) },
+      },
+      targetTailor,
+      now,
+    ),
+    true,
+  );
+  assert.equal(isConflictingSession(active("NONE"), targetTailor, now), true);
+  assert.equal(isConflictingSession(active("UNKNOWN"), targetClient, now), true);
+  assert.equal(
+    isConflictingSession(
+      active("TAILOR"),
+      { email: "", capability: "TAILOR" },
+      now,
+    ),
+    true,
+  );
+  assert.equal(
+    isConflictingSession(
+      active("TAILOR"),
+      { email: targetTailor.email, capability: "OTHER" as "TAILOR" },
+      now,
+    ),
+    true,
+  );
+  for (const expiresAt of [
+    new Date(now),
+    new Date(now - 1),
+    new Date(Number.NaN),
+  ]) {
+    assert.equal(
+      isConflictingSession(
+        active("CLIENT", "other@example.invalid", expiresAt),
+        targetTailor,
+        now,
+      ),
+      false,
+    );
+  }
+  assert.equal(
+    isConflictingSession(
+      {
+        user: { email: "tailor@example.invalid" },
+        session: { capability: "CLIENT", expiresAt: "invalid" },
+      },
+      targetTailor,
+      now,
+    ),
+    false,
+  );
+  assert.equal(
+    SESSION_SWITCH_MESSAGE,
+    "Sign out before signing in with a different account or capability.",
+  );
+});
+
+test("active sessions require explicit logout before identity or capability switching", async () => {
+  const f = authFixture();
+  await f.register("first-switch@example.invalid");
+  await f.verify("first-switch@example.invalid");
+  const firstLogin = await f.login("first-switch@example.invalid");
+  assert.equal(firstLogin.status, 200);
+  const firstCookie = cookies(firstLogin);
+
+  const sameIdentity = await f.post(
+    "sign-in/email",
+    { email: "first-switch@example.invalid", password: TEST_PASSWORD },
+    firstCookie,
+  );
+  assert.equal(sameIdentity.status, 200);
+  const sessionsAfterSameIdentity = f.records.session.length;
+
+  await f.register("second-switch@example.invalid");
+  await f.verify("second-switch@example.invalid");
+  const secondId = String(
+    f.records.user.find((row) => row.email === "second-switch@example.invalid")!
+      .id,
+  );
+  assert.equal(
+    f.records.session.some((row) => row.userId === secondId),
+    false,
+  );
+
+  const differentIdentity = await f.post(
+    "sign-in/email",
+    { email: "second-switch@example.invalid", password: TEST_PASSWORD },
+    firstCookie,
+  );
+  assert.equal(differentIdentity.status, 403);
+  assert.equal(differentIdentity.headers.get("set-cookie"), null);
+  assert.deepEqual(await differentIdentity.json(), {
+    error: "Sign out before signing in with a different account or capability.",
+  });
+  assert.equal(f.records.session.length, sessionsAfterSameIdentity);
+  assert.equal(
+    f.records.session.some((row) => row.userId === secondId),
+    false,
+  );
+  assert.ok(await f.session(firstCookie));
+
+  f.records.session[0].capability = "CLIENT";
+  const capabilitySwitch = await f.post(
+    "sign-in/email",
+    { email: "first-switch@example.invalid", password: TEST_PASSWORD },
+    firstCookie,
+  );
+  assert.equal(capabilitySwitch.status, 403);
+  assert.equal(capabilitySwitch.headers.get("set-cookie"), null);
+  assert.deepEqual(await capabilitySwitch.json(), {
+    error: "Sign out before signing in with a different account or capability.",
+  });
+  assert.equal(f.records.session.length, sessionsAfterSameIdentity);
+
+  assert.equal((await f.post("sign-out", {}, firstCookie)).status, 200);
+  assert.equal(await f.session(firstCookie), null);
+  assert.equal((await f.login("second-switch@example.invalid")).status, 200);
+});
+
+test("expired sessions do not block sign-in and conflicting attempts preserve login limits", async () => {
+  const f = authFixture();
+  await f.register("expired-switch@example.invalid");
+  await f.verify("expired-switch@example.invalid");
+  const initial = await f.login("expired-switch@example.invalid");
+  assert.equal(initial.status, 200);
+  const initialCookie = cookies(initial);
+  f.records.session[0].capability = "CLIENT";
+  f.records.session[0].expiresAt = new Date(Date.now() - 1);
+  const afterExpiry = await f.post(
+    "sign-in/email",
+    { email: "expired-switch@example.invalid", password: TEST_PASSWORD },
+    initialCookie,
+  );
+  assert.equal(afterExpiry.status, 200);
+  const session = await f.session(cookies(afterExpiry));
+  assert.equal(session?.session.capability, "TAILOR");
+
+  const invalidCookie = await f.post(
+    "sign-in/email",
+    { email: "expired-switch@example.invalid", password: TEST_PASSWORD },
+    "better-auth.session_token=forged.invalid",
+  );
+  assert.equal(invalidCookie.status, 200);
+
+  const g = authFixture();
+  await g.register("limit-a@example.invalid");
+  await g.verify("limit-a@example.invalid");
+  const aLogin = await g.login("limit-a@example.invalid");
+  assert.equal(aLogin.status, 200);
+  const aCookie = cookies(aLogin);
+  await g.register("limit-b@example.invalid");
+  await g.verify("limit-b@example.invalid");
+  const statuses: number[] = [];
+  for (let index = 0; index < 6; index++) {
+    const response = await g.post(
+      "sign-in/email",
+      { email: "limit-b@example.invalid", password: TEST_PASSWORD },
+      aCookie,
+    );
+    statuses.push(response.status);
+  }
+  assert.deepEqual(statuses, [403, 403, 403, 403, 403, 429]);
+});
+
 test("configuration requires HTTPS when hosted and strict Gmail TLS; templates escape links", () => {
   assert.throws(() => getAuthConfig({}));
   assert.throws(() => getAuthConfig({ BETTER_AUTH_SECRET: "s".repeat(32), BETTER_AUTH_URL: TEST_ORIGIN, VERCEL: "1" }));
@@ -136,7 +378,11 @@ test("configuration requires HTTPS when hosted and strict Gmail TLS; templates e
   assert.match(recoveryEmail("x@example.invalid", 'https://example.invalid/#token=a"b').html, /&quot;/);
 });
 
-for (const command of ["tests/integration/auth.test.ts", "scripts/test-auth-e2e.ts"]) {
+for (const command of [
+  "tests/integration/auth.test.ts",
+  "scripts/test-auth-e2e.ts",
+  "scripts/dev-auth-e2e.ts",
+]) {
   test(command + " refuses to start without explicit database approval", () => {
     const result = spawnSync(process.execPath, ["--import", "./scripts/load-test-env.mjs", command], { encoding: "utf8", env: { ...process.env, DATABASE_URL: "postgresql://dev:synthetic@localhost:5432/foundation_dev", TEST_DATABASE_URL: "postgresql://test:synthetic@localhost:5432/foundation_test" } });
     assert.equal(result.status, 1); assert.match(result.stderr, /refused/); assert.doesNotMatch(result.stderr, /synthetic|postgresql|ECONNREFUSED/);
@@ -167,4 +413,121 @@ test("Better Auth adapter failures cannot emit raw provider diagnostics", async 
   const response = await f.post("sign-out", {});
   assert.equal(response.status, 503); assert.deepEqual(logs, [["auth_request_failed"]]);
   assert.doesNotMatch(await response.text(), /private|provider|postgresql/);
+});
+
+test("session capability is server-owned, defaults to NONE and cannot be client-set", async () => {
+  const f = authFixture(); await f.register(); await f.verify();
+  const field = f.auth.options.session?.additionalFields?.capability;
+  assert.equal(field?.input, false);
+  assert.equal(field?.defaultValue, "NONE");
+  // A capability supplied in a sign-in body is never accepted by the route schema.
+  assert.equal((await f.post("sign-in/email", { email: "tailor@example.invalid", password: TEST_PASSWORD, capability: "CLIENT" })).status, 400);
+  const login = await f.login(); const cookie = cookies(login);
+  // Even an authenticated request cannot promote or change the server-owned field.
+  await assert.rejects(f.auth.api.updateSession({ body: { capability: "CLIENT" }, headers: new Headers({ cookie }) }));
+  const session = await f.session(cookie);
+  assert.equal(session!.session.capability, "TAILOR");
+  assert.equal(f.records.session[0].capability, "TAILOR");
+});
+
+test("registration survives enrollment persistence failure and withholds TAILOR until repair", async (t) => {
+  const persisted = new Set<string>();
+  let failing = true;
+  const enrollment = {
+    has: async (userId: string) => persisted.has(userId),
+    ensure: async (userId: string) => {
+      if (failing) throw new Error("synthetic enrollment outage with private detail");
+      persisted.add(userId);
+    },
+  };
+  const logs: unknown[][] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logs.push(args));
+  const f = authFixture({ enrollment });
+  assert.equal((await f.register()).status, 200);
+  const id = String(f.records.user[0].id);
+  assert.equal(persisted.has(id), false);
+  await f.verify();
+  // Without durable enrollment evidence, the password is not enough to receive TAILOR.
+  const denied = await f.login();
+  assert.equal(denied.status, 400);
+  assert.equal(denied.headers.getSetCookie().length, 0);
+  assert.equal(f.records.session.length, 0);
+  assert.ok(logs.length >= 2);
+  for (const entry of logs) assert.deepEqual(entry, ["tailor_enrollment_failed"]);
+  failing = false;
+  const repaired = await f.login(); assert.equal(repaired.status, 200);
+  assert.equal(persisted.has(id), true);
+  const session = await f.session(cookies(repaired));
+  assert.equal(session!.session.capability, "TAILOR");
+});
+
+test("enrollment stores that silently discard evidence never grant TAILOR", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const f = authFixture({ enrollment: { has: async () => false, ensure: async () => {} } });
+  assert.equal((await f.register()).status, 200);
+  await f.verify();
+  const denied = await f.login();
+  assert.equal(denied.status, 400);
+  assert.equal(denied.headers.getSetCookie().length, 0);
+  assert.equal(f.records.session.length, 0);
+});
+
+test("account settings and credential changes require TAILOR capability", async () => {
+  const f = authFixture(); await f.register(); await f.verify();
+  const cookie = cookies(await f.login()); const headers = new Headers({ cookie });
+  for (const capability of ["NONE", "CLIENT"]) {
+    f.records.session[0].capability = capability;
+    await assert.rejects(f.auth.api.updateUser({ body: { name: "Synthetic denied update" }, headers }));
+    await assert.rejects(f.auth.api.changePassword({ body: { currentPassword: TEST_PASSWORD, newPassword: "Denied-synthetic-password-789", revokeOtherSessions: true }, headers }));
+    assert.equal(f.records.user[0].name, "Synthetic Tailor");
+  }
+  f.records.session[0].capability = "TAILOR";
+  await f.auth.api.updateUser({ body: { name: "Synthetic allowed update" }, headers });
+  assert.equal(f.records.user[0].name, "Synthetic allowed update");
+});
+
+test("passwordless and directly called credential endpoints stay unreachable", async () => {
+  const f = authFixture(); await f.register(); await f.verify();
+  const cookie = cookies(await f.login()); const headers = new Headers({ cookie });
+  const api = f.auth.api as unknown as Record<string, (input: { body: unknown; headers: Headers }) => Promise<unknown>>;
+  const before = f.records.account[0].password;
+  const blocked = [
+    ["setPassword", { newPassword: "Another-synthetic-password-456" }],
+    ["signInEmailOTP", { email: "tailor@example.invalid", otp: "123456" }],
+    ["checkVerificationOTP", { email: "tailor@example.invalid", otp: "123456", type: "email-verification" }],
+    ["requestPasswordResetEmailOTP", { email: "tailor@example.invalid" }],
+    ["resetPasswordEmailOTP", { email: "tailor@example.invalid", otp: "123456", password: "Another-synthetic-password-456" }],
+    ["forgetPasswordEmailOTP", { email: "tailor@example.invalid" }],
+  ] as const;
+  for (const [name, body] of blocked) await assert.rejects(() => api[name]({ body, headers }));
+  assert.equal(f.records.account[0].password, before);
+  assert.equal(f.records.session.length, 1);
+  assert.equal((await f.session(cookie))!.session.capability, "TAILOR");
+});
+
+test("password recovery requires verified enrollment plus an existing credential", async () => {
+  const f = authFixture(); const ctx = await f.auth.$context; const now = new Date();
+  const seed = async (id: string, email: string, credential: boolean, enrolled: boolean) => {
+    f.records.user.push({ id, name: "Synthetic identity", email, emailVerified: true, createdAt: now, updatedAt: now });
+    if (credential) f.records.account.push({ id: "account-" + id, userId: id, accountId: id, providerId: "credential", password: await hashPassword(TEST_PASSWORD), createdAt: now, updatedAt: now });
+    if (enrolled) f.enrollments.add(id);
+  };
+  await seed("passwordless", "passwordless@example.invalid", false, false);
+  await seed("credential-only", "credential-only@example.invalid", true, false);
+  await seed("enrolled-passwordless", "enrolled-passwordless@example.invalid", false, true);
+  assert.ok(await ctx.internalAdapter.findUserByEmail("passwordless@example.invalid"));
+  assert.ok((await ctx.internalAdapter.findCredentialAccount("credential-only"))?.password);
+  assert.equal(await ctx.internalAdapter.findCredentialAccount("passwordless"), null);
+  const storedCredential = { ...f.records.account[0] };
+  for (const email of ["passwordless@example.invalid", "credential-only@example.invalid", "enrolled-passwordless@example.invalid"]) {
+    const response = await f.post("request-password-reset", { email });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { success: true });
+  }
+  assert.equal(f.messages.length, 0);
+  await ctx.internalAdapter.createVerificationValue({ identifier: "reset-password:synthetic-token", value: "credential-only", expiresAt: new Date(Date.now() + 60_000) });
+  const reset = await f.post("reset-password", { token: "synthetic-token", newPassword: "Updated-synthetic-password-456" });
+  assert.equal(reset.status, 400);
+  assert.deepEqual(f.records.account[0], storedCredential);
+  assert.equal(f.records.session.length, 0);
 });

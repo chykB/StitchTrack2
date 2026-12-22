@@ -34,7 +34,7 @@ const { RequestError } = await import("../../src/lib/request.ts");
 const ids = [randomUUID(), randomUUID(), randomUUID()];
 const identity = (id = ids[0], verified = true): VerifiedSessionInput => ({
   user: { id, emailVerified: verified },
-  session: { expiresAt: new Date(Date.now() + 60_000) },
+  session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" },
 });
 const status = (code: number) => (error: unknown) => error instanceof RequestError && error.status === code;
 

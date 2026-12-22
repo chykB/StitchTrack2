@@ -1,6 +1,7 @@
 import { readJsonBody } from "../../lib/request.ts";
 import { z } from "zod";
 import type { StitchTrackAuth } from "./auth.ts";
+import { SESSION_SWITCH_MESSAGE } from "./session-switch.ts";
 import { emailSchema, nameSchema, otpSchema, passwordSchema, registrationSchema } from "./validation.ts";
 const schemas = {
   "sign-up/email": registrationSchema,
@@ -12,9 +13,19 @@ const schemas = {
   "update-user": z.object({ name: nameSchema }).strict(),
   "sign-out": z.object({}).strict(),
 } as const;
-function response(status: number) {
-  return Response.json(status < 400 ? { success: true } : { error: status === 429 ? "Please wait before trying again." : "Unable to complete this request." },
+function response(status: number, error?: string) {
+  return Response.json(status < 400 ? { success: true } : { error: error ?? (status === 429 ? "Please wait before trying again." : "Unable to complete this request.") },
     { status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+}
+
+async function isSessionSwitchConflict(result: Response) {
+  if (result.status !== 403) return false;
+  try {
+    const body = (await result.clone().json()) as { code?: unknown };
+    return body.code === "SESSION_SWITCH_REQUIRED";
+  } catch {
+    return false;
+  }
 }
 
 export async function handleAuthRequest(request: Request, getAuth: () => StitchTrackAuth, origin: string) {
@@ -29,8 +40,14 @@ export async function handleAuthRequest(request: Request, getAuth: () => StitchT
     headers.delete("content-length");
     const result = await getAuth().handler(new Request(origin + "/api/auth/" + path, { method: "POST", headers, body: JSON.stringify(body) }));
     // Better Auth owns cookies. Never return its session tokens, user records, or raw errors.
-    const safe = response(result.ok ? 200 : result.status >= 500 ? 503 : result.status === 429 ? 429 : 400);
-    for (const cookie of result.headers.getSetCookie()) safe.headers.append("Set-Cookie", cookie);
+    const conflict = await isSessionSwitchConflict(result);
+    const safe = response(
+      result.ok ? 200 : conflict ? 403 : result.status >= 500 ? 503 : result.status === 429 ? 429 : 400,
+      conflict ? SESSION_SWITCH_MESSAGE : undefined,
+    );
+    // Never forward authentication cookies for an unsuccessful result. Capability
+    // establishment and session creation must both have succeeded first.
+    if (result.ok) for (const cookie of result.headers.getSetCookie()) safe.headers.append("Set-Cookie", cookie);
     if (result.status === 429) safe.headers.set("Retry-After", "60");
     return safe;
   } catch { console.error("auth_request_failed"); return response(503); }

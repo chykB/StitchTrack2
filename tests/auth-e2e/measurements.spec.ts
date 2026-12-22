@@ -317,11 +317,13 @@ test("measurement history records immutable versions and protects pre-hydration 
       await db.measurementVersion.deleteMany({ where: { customerId: { in: customers } } });
       await db.customer.deleteMany({ where: { id: { in: customers } } });
       if (businessId) await db.business.deleteMany({ where: { id: businessId } });
+      if (ownerId) await db.tailorEnrollment.deleteMany({ where: { userId: ownerId } });
       if (ownerId) await db.user.deleteMany({ where: { id: ownerId } });
       await db.measurementEntry.deleteMany({ where: { version: { customerId: foreignCustomerId } } });
       await db.measurementVersion.deleteMany({ where: { customerId: foreignCustomerId } });
       await db.customer.deleteMany({ where: { id: foreignCustomerId } });
       await db.business.deleteMany({ where: { id: foreignBusinessId } });
+      await db.tailorEnrollment.deleteMany({ where: { userId: foreignUserId } });
       await db.user.deleteMany({ where: { id: foreignUserId } });
     } catch {
       /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */

@@ -3,8 +3,12 @@ import { notFound } from "next/navigation";
 import { getDatabase } from "@/lib/db";
 import { RequestError } from "@/lib/request";
 import { requireWorkspaceBusiness } from "@/modules/business/server";
+import { invitationSummary, listInvitations } from "@/modules/invitation/service";
+import { requestTime } from "@/modules/invitation/clock";
+import { customerClientAccess } from "@/modules/client-auth/customer-access";
 import { customerProfile, getCustomer } from "@/modules/customer/service";
 import { CustomerForm } from "@/components/customer/customer-form";
+import { CustomerInvitations } from "@/components/customer/customer-invitations";
 import styles from "@/components/business/workspace.module.css";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +21,13 @@ export default async function CustomerDetails({ params }: { params: Promise<{ id
     throw error;
   });
   const profile = customerProfile(customer);
+  const database = getDatabase();
+  const [invitations, access] = await Promise.all([
+    listInvitations(database, session, profile.id),
+    customerClientAccess(database, session, profile.id),
+  ]);
+  const invitationViews = invitations.map(invitationSummary);
+  const now = requestTime();
   return <><p><Link href="/workspace/customers">Back to customers</Link></p><h1>{profile.fullName}</h1>
     <p className={styles.muted}>Customer details</p>
     <section className={styles.card} aria-labelledby="customer-details-heading">
@@ -43,6 +54,13 @@ export default async function CustomerDetails({ params }: { params: Promise<{ id
         <Link href={"/workspace/customers/" + encodeURIComponent(profile.id) + "/orders/new"}>Create draft order</Link>
       </div>
     </section>
+    <CustomerInvitations
+      customerId={profile.id}
+      customerEmail={profile.email}
+      invitations={invitationViews}
+      access={access}
+      now={now}
+    />
     <section className={styles.card} aria-labelledby="edit-customer-heading">
       <h2 id="edit-customer-heading">Edit customer</h2>
       <p>Update the customer&apos;s details. Their identity and business relationship are preserved.</p>

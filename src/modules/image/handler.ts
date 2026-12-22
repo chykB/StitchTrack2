@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, isSameOriginMutation } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 import { IMAGE_KINDS, type ImageKindValue } from "./constants.ts";
 import { ImageConfigurationError } from "./config.ts";
 import {
@@ -120,7 +120,7 @@ export function handleItemImagesRequest(
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const database = dependencies.database();
 
     if (method === "GET") {
@@ -156,7 +156,7 @@ export function handleItemImageOperationRequest(
     rejectQuery(new URL(request.url));
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const operation = await getItemImageOperation(
       dependencies.database(),
       session,
@@ -183,7 +183,7 @@ export function handleItemImageReconcileRequest(
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const operation = await reconcileItemImage(
       dependencies.database(),
       dependencies.storage(),
@@ -209,7 +209,7 @@ export function handleItemImageDeliveryRequest(
     rejectQuery(new URL(request.url));
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const image = await readItemImage(
       dependencies.database(),
       dependencies.storage(),

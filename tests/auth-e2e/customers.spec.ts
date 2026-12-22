@@ -338,6 +338,7 @@ test("customer creation, search, details, editing and protected forms through th
       await db.customer.deleteMany({ where: { businessId: { in: [businessId, foreignBusinessId] } } });
       await db.business.deleteMany({ where: { id: { in: [businessId, foreignBusinessId] } } });
       await db.verification.deleteMany({ where: { value: ownerId } });
+      await db.tailorEnrollment.deleteMany({ where: { userId: { in: [ownerId, foreignUserId] } } });
       await db.user.deleteMany({ where: { id: { in: [ownerId, foreignUserId] } } });
     } catch { /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */ }
     await db.$disconnect();

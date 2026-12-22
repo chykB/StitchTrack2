@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -10,7 +10,7 @@ export function customerIdentifier(customerId: string) {
 }
 
 export async function requireOwnedBusiness(database: Pick<PrismaClient, "business">, session: VerifiedSessionInput) {
-  const ownerId = requireVerifiedIdentity(session);
+  const ownerId = requireTailorCapability(session);
   const business = await database.business.findUnique({ where: { ownerId } });
   if (!business) throw new RequestError(409, "Set up your business before managing customers.");
   return business;

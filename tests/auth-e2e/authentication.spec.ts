@@ -120,7 +120,7 @@ test("registration, business setup, ownership, settings, reset and logout throug
     await page.getByRole("button", { name: "Sign out", exact: true }).click(); await expect(page).toHaveURL(/\/auth\/login$/);
   } finally {
     const user = await db.user.findUnique({ where: { email } });
-    if (user) { await db.business.deleteMany({ where: { ownerId: user.id } }); await db.verification.deleteMany({ where: { value: user.id } }); await db.user.delete({ where: { id: user.id } }); }
+    if (user) { await db.business.deleteMany({ where: { ownerId: user.id } }); await db.verification.deleteMany({ where: { value: user.id } }); await db.tailorEnrollment.deleteMany({ where: { userId: user.id } }); await db.user.delete({ where: { id: user.id } }); }
     await db.$disconnect();
   }
 });
@@ -276,7 +276,7 @@ test("protected business and account forms cannot submit or mutate before hydrat
     expect((await db.user.findUniqueOrThrow({ where: { id: owner.id } })).name === "Synthetic pre-hydration tailor").toBe(true);
   } finally {
     const user = await db.user.findUnique({ where: { email } });
-    if (user) { await db.business.deleteMany({ where: { ownerId: user.id } }); await db.verification.deleteMany({ where: { value: user.id } }); await db.user.delete({ where: { id: user.id } }); }
+    if (user) { await db.business.deleteMany({ where: { ownerId: user.id } }); await db.verification.deleteMany({ where: { value: user.id } }); await db.tailorEnrollment.deleteMany({ where: { userId: user.id } }); await db.user.delete({ where: { id: user.id } }); }
     await db.$disconnect();
   }
 });

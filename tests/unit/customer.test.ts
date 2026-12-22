@@ -9,7 +9,7 @@ import { createCustomer, getCustomer, listCustomers, searchCustomers, updateCust
 import { customerSchema, customerSearchSchema, customerUpdateSchema, type CustomerFields } from "../../src/modules/customer/validation.ts";
 import { handleCustomerRequest, handleCustomerSearchRequest } from "../../src/modules/customer/handler.ts";
 
-const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000) } });
+const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" } });
 const status = (code: number) => (error: unknown) => error instanceof RequestError && error.status === code;
 const stamp = (day: number) => new Date(Date.UTC(2026, 0, day, 0, 0, 0));
 
@@ -33,8 +33,19 @@ function fixture() {
   const businesses = [business("owner"), business("other")];
   const customers: Customer[] = [];
   const writes: Array<{ operation: "create" | "update"; data: unknown }> = [];
-  const database = { business: {
+  const database = {
+    $queryRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      const [id, businessId] = values;
+      const row = customers.find((item) => item.id === id && item.businessId === businessId);
+      return row ? [{ id: row.id, email: row.email }] : [];
+    },
+    $transaction: async (run: (client: unknown) => Promise<unknown>) => run(database),
+    business: {
     findUnique: async ({ where }: { where: { ownerId: string } }) => businesses.find((row) => row.ownerId === where.ownerId) || null,
+  }, clientInvitation: {
+    findMany: async () => [],
+  }, clientChallenge: {
+    updateMany: async () => ({ count: 0 }),
   }, customer: {
     findMany: async ({ where }: { where: SearchWhere }) => {
       const term = where.OR?.[0]?.fullName?.contains.toLowerCase();
@@ -57,7 +68,7 @@ function fixture() {
       if (!row) throw { code: "P2025" };
       Object.assign(row, data, { updatedAt: stamp(20) }); writes.push({ operation: "update", data }); return row;
     },
-  } } as unknown as Pick<PrismaClient, "business" | "customer">;
+  } } as unknown as Pick<PrismaClient, "business" | "customer" | "clientInvitation" | "clientChallenge" | "$transaction">;
 
   const request = (options: {
     method?: string; body?: unknown; id?: string; identity?: VerifiedSessionInput; query?: string; headers?: Record<string, string>;

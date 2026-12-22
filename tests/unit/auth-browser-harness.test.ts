@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes, createDecipheriv } from "node:crypto";
+import { randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 
 test("browser-test SMTP preload refuses production or missing test authorization", () => {
   for (const mode of ["production", "development"] as const) {
@@ -30,5 +30,31 @@ test("guarded SMTP mock captures an encrypted synthetic message without SMTP or 
     decipher.setAuthTag(Buffer.from(stored.tag, "hex"));
     const message = JSON.parse(Buffer.concat([decipher.update(Buffer.from(stored.ciphertext, "hex")), decipher.final()]).toString());
     assert.equal(message.to, "synthetic@example.invalid"); assert.equal(message.text, "001234");
+  } finally { for (const file of readdirSync(directory)) unlinkSync(join(directory, file)); rmdirSync(directory); }
+});
+test("interactive mailbox reader decrypts synthetic messages without printing the mailbox key", () => {
+  const directory = mkdtempSync(join(tmpdir(), "stitchtrack-reader-unit-"));
+  const key = randomBytes(32).toString("hex");
+  try {
+    writeFileSync(join(directory, ".session"), JSON.stringify({ key }), { mode: 0o600 });
+    const plaintext = JSON.stringify({
+      to: "synthetic-client@example.invalid",
+      subject: "Your StitchTrack verification code",
+      text: "Your StitchTrack verification code is 001234. Invitation: http://localhost:3000/client/invite#token=synthetic",
+    });
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "hex"), iv);
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    writeFileSync(join(directory, "synthetic-message.json"), JSON.stringify({
+      iv: iv.toString("hex"), tag: cipher.getAuthTag().toString("hex"), ciphertext: ciphertext.toString("hex"),
+    }));
+    const result = spawnSync(process.execPath, ["scripts/read-auth-e2e-mail.ts", directory], { encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /To: synthetic-client@example\.invalid/);
+    assert.match(result.stdout, /Your StitchTrack verification code/);
+    assert.match(result.stdout, /001234/);
+    assert.match(result.stdout, /\/client\/invite#token=synthetic/);
+    assert.doesNotMatch(result.stdout, new RegExp(key));
+    assert.equal(result.stderr, "");
   } finally { for (const file of readdirSync(directory)) unlinkSync(join(directory, file)); rmdirSync(directory); }
 });

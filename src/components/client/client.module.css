@@ -1,0 +1,256 @@
+.shell {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--stitchtrack-color-outline-variant);
+}
+
+.brand {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--stitchtrack-color-primary);
+  text-decoration: none;
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.nav a {
+  padding: 0.35rem 0;
+}
+
+.main {
+  padding: 2rem 0;
+  overflow-wrap: anywhere;
+}
+
+.main h1 {
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  line-height: 1.2;
+  margin-bottom: 1rem;
+}
+
+.main h2 {
+  font-size: 1.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.main h3 {
+  font-size: 1.05rem;
+  margin-bottom: 0.5rem;
+}
+
+.main p {
+  margin-bottom: 1rem;
+}
+
+.card {
+  padding: clamp(1.25rem, 3vw, 2rem);
+  background: var(--stitchtrack-color-surface-container-low);
+  border-radius: 1rem;
+  margin: 1.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--stitchtrack-color-on-surface-variant);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.eyebrow {
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--stitchtrack-color-on-surface-variant);
+}
+
+.notice {
+  padding: 0.75rem;
+  border-left: 3px solid var(--stitchtrack-color-primary);
+  background: var(--stitchtrack-color-surface);
+}
+
+.terms {
+  margin: 1.5rem 0;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  background: var(--stitchtrack-color-surface-container-low);
+  border-radius: 1rem;
+}
+
+.terms h3 {
+  margin-top: 1.25rem;
+}
+
+.form {
+  max-width: 34rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  margin: 1.5rem 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-weight: 500;
+}
+
+.field input {
+  font: inherit;
+  min-height: 48px;
+  padding: 0.8rem;
+  border: 1px solid var(--stitchtrack-color-outline);
+  border-radius: 0.6rem;
+  background: var(--stitchtrack-color-surface);
+  color: var(--stitchtrack-color-on-surface);
+  width: 100%;
+}
+
+.field input:focus-visible,
+.button:focus-visible,
+.secondaryButton:focus-visible,
+.checkbox input:focus-visible,
+.relationshipItem a:focus-visible {
+  outline: 3px solid var(--stitchtrack-color-primary);
+  outline-offset: 3px;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--stitchtrack-color-error);
+}
+
+.checkbox {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  font-size: 0.9rem;
+}
+
+.checkbox input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0.15rem;
+  accent-color: var(--stitchtrack-color-primary);
+}
+
+.button {
+  font: inherit;
+  font-weight: 600;
+  min-height: 48px;
+  border: 0;
+  border-radius: 0.6rem;
+  padding: 0.8rem 1.2rem;
+  background: var(--stitchtrack-color-primary);
+  color: var(--stitchtrack-color-on-primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.secondaryButton {
+  font: inherit;
+  font-weight: 600;
+  min-height: 48px;
+  border: 1px solid var(--stitchtrack-color-outline);
+  border-radius: 0.6rem;
+  padding: 0.8rem 1.2rem;
+  background: transparent;
+  color: var(--stitchtrack-color-primary);
+  cursor: pointer;
+}
+
+.secondaryButton:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+
+.status {
+  padding: 0.75rem;
+  border-left: 3px solid var(--stitchtrack-color-primary);
+  background: var(--stitchtrack-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  border-color: var(--stitchtrack-color-error);
+  color: var(--stitchtrack-color-error);
+}
+
+.relationshipList {
+  display: grid;
+  gap: 0.75rem;
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+
+.relationshipItem {
+  padding: 1rem 1.25rem;
+  background: var(--stitchtrack-color-surface);
+  border-radius: 0.75rem;
+}
+
+.relationshipItem p {
+  margin: 0.25rem 0 0;
+}
+
+.skip {
+  position: absolute;
+  transform: translateY(-200%);
+  background: var(--stitchtrack-color-background);
+  padding: 0.5rem;
+}
+
+.skip:focus {
+  transform: translateY(0);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--stitchtrack-color-outline-variant);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 480px) {
+  .actions {
+    align-items: stretch;
+  }
+
+  .actions .button,
+  .actions .secondaryButton {
+    width: 100%;
+  }
+}

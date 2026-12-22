@@ -12,6 +12,10 @@ const messages: import("../../src/modules/auth/email.ts").AuthEmail[] = [];
 const tasks: (() => Promise<void>)[] = [];
 const origin = "http://localhost:3000";
 const auth = createAuth({ database: prismaAdapter(db, { provider: "postgresql", transaction: true }),
+  enrollment: {
+    has: async (userId) => Boolean(await db.tailorEnrollment.findUnique({ where: { userId }, select: { id: true } })),
+    ensure: async (userId) => { await db.tailorEnrollment.upsert({ where: { userId }, create: { userId }, update: {} }); },
+  },
   env: { BETTER_AUTH_URL: origin, BETTER_AUTH_SECRET: randomUUID() + randomUUID() },
   sendEmail: async message => { messages.push(message); }, schedule: task => { tasks.push(task); } });
 const post = async (path: string, body: unknown, cookie = "") => {
@@ -25,6 +29,7 @@ try {
   assert.equal((await post("sign-up/email", { name: "Synthetic integration tailor", email, password, termsAccepted: true })).status, 200);
   const user = await db.user.findUniqueOrThrow({ where: { email } });
   assert.ok(user.termsVersion && user.termsAcceptedAt); assert.equal(user.emailVerified, false);
+  assert.ok(await db.tailorEnrollment.findUnique({ where: { userId: user.id } }), "Registration must persist enrollment evidence before verification.");
   assert.equal((await post("sign-in/email", { email, password })).status, 400);
   stage = "atomic email limiter initial insert";
   const ctx = await auth.$context;
@@ -37,8 +42,17 @@ try {
   stage = "login and committed session";
   const login = await post("sign-in/email", { email, password }); assert.equal(login.status, 200);
   const sessionCookie = cookie(login);
-  const session = await auth.api.getSession({ headers: new Headers({ cookie: sessionCookie }) }); assert.ok(session);
+  const sessionHeaders = new Headers({ cookie: sessionCookie });
+  const session = await auth.api.getSession({ headers: sessionHeaders }); assert.ok(session);
+  assert.equal(session.session.capability, "TAILOR");
   assert.equal(session.session.expiresAt.getTime() - session.session.createdAt.getTime(), 604800000);
+  stage = "server-owned capability and blocked credential endpoints";
+  await assert.rejects(auth.api.updateSession({ body: { capability: "CLIENT" }, headers: sessionHeaders }));
+  await assert.rejects(auth.api.setPassword({ body: { newPassword: password + "set" }, headers: sessionHeaders }));
+  const direct = auth.api as unknown as Record<string, (input: { body: unknown; headers: Headers }) => Promise<unknown>>;
+  await assert.rejects(direct.signInEmailOTP({ body: { email, otp: "123456" }, headers: sessionHeaders }));
+  await assert.rejects(direct.requestPasswordResetEmailOTP({ body: { email }, headers: sessionHeaders }));
+  assert.equal((await auth.api.getSession({ headers: sessionHeaders }))!.session.capability, "TAILOR");
   stage = "password reset and session revocation";
   assert.equal((await post("request-password-reset", { email })).status, 200);
   const resetUrl = messages.at(-1)!.text.match(/http[^\s]+/)![0];
@@ -56,7 +70,11 @@ finally {
     const user = await db.user.findUnique({ where: { email } });
     const ctx = await auth.$context;
     await ctx.internalAdapter.deleteVerificationByIdentifier("email-verification-otp-" + email);
-    if (user) { await db.verification.deleteMany({ where: { value: user.id } }); await db.user.delete({ where: { id: user.id } }); }
+    if (user) {
+      await db.tailorEnrollment.deleteMany({ where: { userId: user.id } });
+      await db.verification.deleteMany({ where: { value: user.id } });
+      await db.user.delete({ where: { id: user.id } });
+    }
   } catch { failed = true; console.error("Authentication fixture cleanup failed."); }
   await db.$disconnect();
 }

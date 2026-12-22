@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, isSameOriginMutation, readJsonBody } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 import {
   addClothingItem,
   clothingItemDetailProfile,
@@ -66,7 +66,7 @@ export function handleOrdersRequest(request: Request, dependencies: Dependencies
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const input = method === "POST" ? await readBody(request, ORDER_CREATE_JSON_BODY_LIMIT) : undefined;
     const database = dependencies.database();
 
@@ -89,7 +89,7 @@ export function handleOrderRequest(
     rejectQuery(new URL(request.url));
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const order = await getOrder(dependencies.database(), session, orderId);
     return json({ order: orderProfile(order) });
   });
@@ -108,7 +108,7 @@ export function handleOrderItemsRequest(
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const input = await readBody(request, ORDER_ITEM_JSON_BODY_LIMIT);
     const order = await addClothingItem(dependencies.database(), session, orderId, input);
     return json({ order: orderProfile(order) }, 201);
@@ -130,7 +130,7 @@ export function handleOrderItemRequest(
     }
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     const input = method === "PATCH" ? await readBody(request, ORDER_ITEM_UPDATE_JSON_BODY_LIMIT) : undefined;
     const database = dependencies.database();
 

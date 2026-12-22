@@ -1,12 +1,15 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, isSameOriginMutation, readJsonBody } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 import { createCustomer, customerProfile, getCustomer, listCustomers, searchCustomers, updateCustomer } from "./service.ts";
 import { customerSearchRequestSchema } from "./validation.ts";
 
 type Dependencies = {
   session: (headers: Headers) => Promise<VerifiedSessionInput>;
-  database: () => Pick<PrismaClient, "business" | "customer">;
+  database: () => Pick<
+    PrismaClient,
+    "business" | "customer" | "clientInvitation" | "clientChallenge" | "$transaction"
+  >;
   origin: string;
 };
 
@@ -39,7 +42,7 @@ export function handleCustomerRequest(request: Request, dependencies: Dependenci
     if (method !== "GET" && !isSameOriginMutation(request, dependencies.origin)) throw new RequestError(403, "Request origin is not permitted.");
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     let input: unknown;
     if (method !== "GET") {
       try { input = await readJsonBody(request); } catch { throw new RequestError(400, "Send a valid JSON customer record."); }
@@ -63,7 +66,7 @@ export function handleCustomerSearchRequest(request: Request, dependencies: Depe
     if (!isSameOriginMutation(request, dependencies.origin)) throw new RequestError(403, "Request origin is not permitted.");
 
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     let input: unknown;
     try { input = await readJsonBody(request); } catch { throw new RequestError(400, "Send a valid JSON customer search."); }
     const parsed = customerSearchRequestSchema.safeParse(input);

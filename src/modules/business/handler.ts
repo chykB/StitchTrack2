@@ -1,6 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, readJsonBody, isSameOriginMutation } from "../../lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../auth/identity.ts";
+import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
 import { requireBusinessOwner } from "./authorization.ts";
 import { businessProfile, createBusiness, currentBusiness, updateBusiness } from "./service.ts";
 export async function handleBusinessRequest(request: Request, dependencies: {
@@ -15,7 +15,7 @@ export async function handleBusinessRequest(request: Request, dependencies: {
     if (new URL(request.url).search) throw new RequestError(400, "Unexpected query parameters.");
     if (method !== "GET" && !isSameOriginMutation(request, dependencies.origin)) throw new RequestError(403, "Request origin is not permitted.");
     const session = await dependencies.session(request.headers);
-    requireVerifiedIdentity(session);
+    requireTailorCapability(session);
     let input: unknown;
     if (method !== "GET") {
       try { input = await readJsonBody(request); } catch { throw new RequestError(400, "Send a valid JSON business profile."); }

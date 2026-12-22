@@ -1,10 +1,12 @@
 import type { Customer, PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError } from "../../lib/request.ts";
 import type { VerifiedSessionInput } from "../auth/identity.ts";
+import { cancelPendingInvitationsForCustomer } from "../invitation/lifecycle.ts";
 import { customerIdentifier, requireCustomer, requireOwnedBusiness } from "./authorization.ts";
+import { lockCustomerRow } from "./lock.ts";
 import { customerSchema, customerSearchSchema, customerUpdateSchema, type CustomerProfile } from "./validation.ts";
 
-type Database = Pick<PrismaClient, "business" | "customer">;
+type Database = Pick<PrismaClient, "business" | "customer" | "clientInvitation" | "clientChallenge" | "$transaction">;
 
 const ORDER = [{ fullName: "asc" as const }, { createdAt: "asc" as const }];
 const searchWhere = (businessId: string, term: string) => term ? {
@@ -64,8 +66,20 @@ export async function updateCustomer(database: Database, session: VerifiedSessio
   customerIdentifier(customerId);
   const data = changes(input);
   try {
-    // Repeat the business scope in the write predicate; a preceding read alone is insufficient.
-    return await database.customer.update({ where: { id: customerId, businessId: business.id }, data });
+    return await database.$transaction(async (transaction) => {
+      const current = await lockCustomerRow(transaction, business.id, customerId);
+      const updated = await transaction.customer.update({
+        where: { id: customerId, businessId: business.id },
+        data,
+      });
+      // A normalized email change invalidates only the current pending
+      // invitation and its pending challenges. Established relationships are
+      // historical authorization evidence and are never revoked or merged here.
+      if (data.email !== undefined && data.email !== current.email) {
+        await cancelPendingInvitationsForCustomer(transaction, customerId, new Date());
+      }
+      return updated;
+    });
   } catch (error) {
     if (hasCode(error, "P2025")) throw new RequestError(404, "Customer not found.");
     throw error;

@@ -29,7 +29,7 @@ import {
 
 const identity = (id = "owner", verified = true): VerifiedSessionInput => ({
   user: { id, emailVerified: verified },
-  session: { expiresAt: new Date(Date.now() + 60_000) },
+  session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" },
 });
 const stamp = new Date("2026-01-02T03:04:05.000Z");
 

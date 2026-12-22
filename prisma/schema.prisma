@@ -20,9 +20,14 @@ model User {
   image           String?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @default(now()) @updatedAt
-  sessions        Session[]
-  accounts        Account[]
-  businesses      Business[]
+  sessions               Session[]
+  accounts               Account[]
+  businesses             Business[]
+  tailorEnrollment       TailorEnrollment?
+  verifiedEmails         VerifiedEmail[]
+  acceptedInvitations    ClientInvitation[]      @relation("AcceptedInvitations")
+  clientRelationships    ClientRelationship[]
+  clientTermsAcceptances ClientTermsAcceptance[]
 }
 
 model Session {
@@ -35,6 +40,10 @@ model Session {
   userAgent String?
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Capability belongs to one session, not to the identity. Better Auth-created
+  // sessions start with NONE; only a completed tailor or client authorization
+  // sets TAILOR or CLIENT for that session.
+  capability SessionCapability @default(NONE)
 
   @@index([userId])
 }
@@ -98,6 +107,8 @@ model Customer {
   notes               String?
   measurementVersions MeasurementVersion[]
   orders              Order[]
+  invitations         ClientInvitation[]
+  relationships       ClientRelationship[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @default(now()) @updatedAt
 
@@ -333,4 +344,182 @@ model ImageUploadOperation {
   @@index([state, nextCheckAt])
   @@index([leaseExpiresAt])
   @@index([businessId, orderId])
+}
+
+// ---------------------------------------------------------------------------
+// Client access (Task 10)
+//
+// One User remains the only identity model. Being a tailor and being a client
+// are independent pieces of evidence; there is no mutually exclusive account
+// kind. The additive migration also appends the partial unique indexes, the
+// lifecycle/hash CHECK constraints, the tailor-enrollment backfill and the
+// existing-session invalidation that Prisma cannot express in this schema.
+// ---------------------------------------------------------------------------
+
+// NONE is the default for every Better Auth-created session. TAILOR and CLIENT
+// are written only after the matching authorization succeeds.
+enum SessionCapability {
+  NONE
+  TAILOR
+  CLIENT
+}
+
+// Explicit proof that an identity completed tailor enrollment. Business
+// ownership alone is never enrollment evidence.
+model TailorEnrollment {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  enrolledAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+}
+
+// Immutable snapshot of an email address whose control one identity proved.
+// Invitations, returning-login challenges and relationships reference the
+// snapshot instead of the mutable User.email value. Rows are never updated or
+// deleted. Email values follow the existing lowercase authentication
+// normalization.
+model VerifiedEmail {
+  id            String               @id @default(cuid())
+  userId        String
+  email            String
+  verifiedAt       DateTime             @default(now())
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitations      ClientInvitation[]
+  challenges       ClientChallenge[]
+  relationships    ClientRelationship[]
+
+  @@unique([id, userId, email])
+  @@unique([userId, email])
+  @@index([email])
+}
+
+enum InvitationState {
+  PENDING
+  ACCEPTED
+  CANCELLED
+}
+
+enum InvitationDeliveryState {
+  PENDING
+  SENT
+  FAILED
+  UNCERTAIN
+}
+
+// One invitation authorizes one customer in one business. The composite
+// customer key fixes the business. Accepted, cancelled and delivery outcomes
+// are retained as history; invitation rows are never deleted.
+model ClientInvitation {
+  id                  String                  @id @default(cuid())
+  businessId          String
+  customerId          String
+  email               String
+  tokenHash           String                  @unique
+  state               InvitationState         @default(PENDING)
+  deliveryState       InvitationDeliveryState @default(PENDING)
+  expiresAt           DateTime
+  deliveryAttemptedAt DateTime?
+  smtpAcceptedAt      DateTime?
+  acceptedAt          DateTime?
+  acceptedByUserId    String?
+  acceptedEmailId     String?
+  cancelledAt         DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @default(now()) @updatedAt
+  customer            Customer                @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: Restrict)
+  acceptedByUser      User?                   @relation("AcceptedInvitations", fields: [acceptedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  acceptedEmail       VerifiedEmail?          @relation(fields: [acceptedEmailId, acceptedByUserId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+  relationships       ClientRelationship[]
+  challenges          ClientChallenge[]
+
+  @@unique([id, email])
+  @@unique([id, businessId, customerId, email, acceptedByUserId])
+  @@index([businessId, customerId])
+  @@index([state, expiresAt])
+  @@index([acceptedEmailId])
+}
+
+// One purpose-bound, single-use OTP challenge. Only an HMAC is stored. The
+// composite foreign key binds an invitation challenge to that invitation and
+// its email, and a returning-login challenge to the immutable VerifiedEmail
+// snapshot for that identity and email. VerifiedEmail is historical evidence
+// only; future authentication must independently verify the identity's current
+// verified email and active relationships.
+enum ClientChallengePurpose {
+  INVITATION
+  RETURNING_LOGIN
+}
+
+enum ClientChallengeState {
+  PENDING
+  CONSUMED
+  SUPERSEDED
+}
+
+model ClientChallenge {
+  id              String                 @id @default(cuid())
+  purpose         ClientChallengePurpose
+  state           ClientChallengeState   @default(PENDING)
+  invitationId    String?
+  userId          String?
+  verifiedEmailId String?
+  email           String
+  codeHash        String
+  attempts        Int                    @default(0)
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  supersededAt    DateTime?
+  createdAt       DateTime               @default(now())
+  invitation      ClientInvitation?      @relation(fields: [invitationId, email], references: [id, email], onDelete: Restrict, onUpdate: Restrict)
+  verifiedEmail   VerifiedEmail?         @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([state, expiresAt])
+  @@index([userId])
+  @@index([invitationId])
+  @@index([verifiedEmailId])
+}
+
+enum ClientRelationshipState {
+  ACTIVE
+  REVOKED
+}
+
+// One separately authorized client-to-customer relationship. Each invitation
+// authorizes at most one relationship. Revoked rows stay as evidence, so a new
+// invitation creates a new row; an identity may hold many such relationships,
+// including several within one business.
+model ClientRelationship {
+  id              String                  @id @default(cuid())
+  businessId      String
+  customerId      String
+  userId          String
+  invitationId    String                  @unique
+  verifiedEmailId String
+  email           String
+  state           ClientRelationshipState @default(ACTIVE)
+  authorizedAt    DateTime                @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @default(now()) @updatedAt
+  customer        Customer                @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: Restrict)
+  user            User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitation      ClientInvitation        @relation(fields: [invitationId, businessId, customerId, email, userId], references: [id, businessId, customerId, email, acceptedByUserId], onDelete: Restrict, onUpdate: Restrict)
+  verifiedEmail   VerifiedEmail           @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, state])
+  @@index([businessId, state])
+  @@index([verifiedEmailId])
+}
+
+// Immutable record of the client Terms version an identity accepted. Historical
+// acceptances are never overwritten or deleted.
+model ClientTermsAcceptance {
+  id           String   @id @default(cuid())
+  userId       String
+  termsVersion String
+  acceptedAt   DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([userId, termsVersion])
+  @@index([userId, acceptedAt])
 }

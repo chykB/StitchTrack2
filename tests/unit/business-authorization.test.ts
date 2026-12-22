@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RequestError } from "../../src/lib/request.ts";
-import { requireVerifiedIdentity, type VerifiedSessionInput } from "../../src/modules/auth/identity.ts";
+import { requireTailorCapability, requireVerifiedIdentity, type VerifiedSessionInput } from "../../src/modules/auth/identity.ts";
 import { requireBusinessOwner } from "../../src/modules/business/authorization.ts";
 import type { PrismaClient } from "../../src/generated/prisma/client.ts";
 
-const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000) } });
+const session = (id = "owner", verified = true): VerifiedSessionInput => ({ user: { id, emailVerified: verified }, session: { expiresAt: new Date(Date.now() + 60_000), capability: "TAILOR" } });
 const status = (expected: number) => (error: unknown) => error instanceof RequestError && error.status === expected;
 function fixture() {
   const queries: unknown[] = [];
@@ -21,6 +21,14 @@ test("verified identity rejects anonymous, unverified and expired sessions", () 
   const expired = session()!; expired.session.expiresAt = new Date(0);
   assert.throws(() => requireVerifiedIdentity(expired), status(401));
   assert.equal(requireVerifiedIdentity(session()), "owner");
+});
+test("tailor capability rejects NONE, CLIENT, missing and unverified capabilities", () => {
+  assert.throws(() => requireTailorCapability(null), status(401));
+  assert.throws(() => requireTailorCapability(session("owner", false)), status(403));
+  assert.throws(() => requireTailorCapability({ ...session()!, session: { expiresAt: session()!.session.expiresAt } }), status(403));
+  assert.throws(() => requireTailorCapability({ ...session()!, session: { ...session()!.session, capability: "NONE" } }), status(403));
+  assert.throws(() => requireTailorCapability({ ...session()!, session: { ...session()!.session, capability: "CLIENT" } }), status(403));
+  assert.equal(requireTailorCapability(session()), "owner");
 });
 test("business lookup scopes the identifier to the server session owner", async () => {
   const f = fixture();

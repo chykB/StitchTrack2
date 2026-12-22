@@ -12,6 +12,16 @@ async function request(path: string, body: Record<string, unknown>) {
     if (response.ok) return;
     if (response.status === 429) throw new Error("Too many requests. Please wait before trying again.");
     if (response.status >= 500) throw new Error("This service is temporarily unavailable. Please try again later.");
+    if (response.status === 403) {
+      let message = "Sign out before signing in with a different account or capability.";
+      try {
+        const payload = (await response.json()) as { error?: unknown };
+        if (typeof payload?.error === "string") message = payload.error;
+      } catch {
+        // Keep the fallback session-switch message for an unreadable body.
+      }
+      throw new Error(message);
+    }
     const messages: Record<string, string> = {
       "sign-in/email": "Unable to sign in. Check your email and password, and verify your email if you have not done so.",
       "email-otp/verify-email": "The code is invalid, expired, or has no attempts left. Request a new code.",
@@ -47,12 +57,46 @@ function ActionForm({ children, action, label }: { children: ReactNode; action: 
     {message && <p role={failed ? "alert" : "status"} className={styles.status + (failed ? " " + styles.error : "")}>{message}</p>}
   </form>;
 }
+export function SessionSwitchView({ email, capability }: { email: string | null; capability: string | null }) {
+  const ready = useHydrated();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [message, setMessage] = useState("");
+  const account = capability === "TAILOR" ? "a tailor account" : capability === "CLIENT" ? "a client account" : "another account";
+
+  async function signOut() {
+    if (!ready || busy) return;
+    setBusy(true); setFailed(false); setMessage("");
+    try {
+      const response = await fetch("/api/auth/sign-out", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (!response.ok) throw new Error("Sign out could not be completed. Please try again.");
+      // A hard navigation clears cached protected content as well as the session cookie.
+      window.location.replace("/auth/login");
+    } catch (error) {
+      setFailed(true);
+      setMessage(error instanceof Error ? error.message : "Sign out could not be completed. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  return <><p className={styles.eyebrow}>Account session</p><h1>Sign out to continue.</h1>
+    <p>{email ? "You are signed in as " + email : "You are already signed in"} with {account}. Sign out before signing in with another account or capability. StitchTrack never replaces an active session silently.</p>
+    <p className={styles.muted}>Signing out ends this session on this device.</p>
+    <div className={styles.form}>
+      <button type="button" className={styles.button} onClick={signOut} disabled={!ready || busy}>{busy ? "Signing out..." : "Sign out"}</button>
+      {message && <p role={failed ? "alert" : "status"} className={styles.status + (failed ? " " + styles.error : "")}>{message}</p>}
+    </div>
+    {capability === "CLIENT" ? <p><Link href="/client">Go to your client portal</Link></p>
+      : capability === "TAILOR" ? <p><Link href="/workspace">Go to your tailor workspace</Link></p> : null}
+    <p className={styles.muted}>Are you a client? <Link href="/client/login">Sign in to your client portal</Link>.</p></>;
+}
 export function LoginView() {
   const router = useRouter();
   return <><p className={styles.eyebrow}>Welcome back</p><h1>Good to see you.</h1><p>Sign in to your StitchTrack account.</p>
     <ActionForm label="Sign in" action={async (data) => { await request("sign-in/email", { email: data.get("email"), password: data.get("password") }); router.push("/workspace"); router.refresh(); }}><Email /><Password current /></ActionForm>
     <div className={styles.row}><Link href="/auth/forgot-password">Forgot password?</Link><Link href="/auth/verify-email">Verify email</Link></div>
-    <p className={styles.muted}>New here? <Link href="/auth/signup">Create an account</Link></p></>;
+    <p className={styles.muted}>New here? <Link href="/auth/signup">Create an account</Link></p>
+    <p className={styles.muted}>Are you a client? <Link href="/client/login">Sign in to your client portal</Link>.</p></>;
 }
 export function SignupView() {
   const router = useRouter();
