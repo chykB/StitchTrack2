@@ -182,9 +182,10 @@ test("draft orders manage clothing items and protect pre-hydration forms", async
     // Item detail preserves the saved measurement and displays the calendar date unchanged.
     await page.getByRole("link", { name: "Open clothing item 1", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Clothing item details");
-    await expect(page.getByText("2024-02-29", { exact: true })).toBeVisible();
-    await expect(page.getByText("98.50", { exact: false })).toBeVisible();
-    await expect(page.getByText("Chest", { exact: true })).toBeVisible();
+    const draftValues = page.getByRole("region", { name: "Draft values", exact: true });
+    await expect(draftValues.getByText("2024-02-29", { exact: true })).toBeVisible();
+    await expect(draftValues.getByText("98.50", { exact: false })).toBeVisible();
+    await expect(draftValues.getByText("Chest", { exact: true })).toBeVisible();
 
     const editForm = page.getByRole("form", { name: "Edit draft clothing item", exact: true });
     await expect(editForm.getByLabel("Description", { exact: false })).toHaveValue("Synthetic two-piece suit");

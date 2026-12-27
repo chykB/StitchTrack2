@@ -1,7 +1,6 @@
 import type { PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError, isSameOriginMutation } from "../../lib/request.ts";
 import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
-import { IMAGE_KINDS, type ImageKindValue } from "./constants.ts";
 import { ImageConfigurationError } from "./config.ts";
 import {
   bodyBuffer,
@@ -15,9 +14,10 @@ import {
   itemImageState,
   readItemImage,
   reconcileItemImage,
+  requireImageKind,
+  requireImageVariant,
   uploadItemImage,
   type ImageStorage,
-  type ImageVariant,
 } from "./service.ts";
 
 type Database = Pick<
@@ -92,17 +92,6 @@ function operationResponse(operation: Awaited<ReturnType<typeof uploadItemImage>
   // PENDING, UPLOADING, RECONCILING, UPLOADED and UNCERTAIN remain durable work
   // that the client may confirm through the reconcile endpoint.
   return json({ operation }, 202);
-}
-
-function requireKind(value: string): ImageKindValue {
-  const kind = value.toUpperCase();
-  if (!IMAGE_KINDS.includes(kind as ImageKindValue)) throw new RequestError(404, "Picture not found.");
-  return kind as ImageKindValue;
-}
-
-function requireVariant(value: string): ImageVariant {
-  if (value === "original" || value === "preview") return value;
-  throw new RequestError(404, "Picture not found.");
 }
 
 export function handleItemImagesRequest(
@@ -216,8 +205,8 @@ export function handleItemImageDeliveryRequest(
       session,
       orderId,
       itemId,
-      requireKind(kind),
-      requireVariant(variant),
+      requireImageKind(kind),
+      requireImageVariant(variant),
     );
 
     return new Response(bodyBuffer(image.bytes), {

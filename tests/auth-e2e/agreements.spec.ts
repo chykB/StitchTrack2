@@ -1,0 +1,1474 @@
+import {
+  test,
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
+import {
+  createDecipheriv,
+  createHash,
+  randomUUID,
+} from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import sharp from "sharp";
+import { getApprovedTestDatabase } from "../../src/lib/database-config.ts";
+import {
+  clientChallengeRateLimitCleanups,
+  openApprovedAuthDatabase,
+  resetClientChallengeRateLimits,
+  resetSignInRateLimit,
+  resetSignupRateLimit,
+  resetVerifyEmailRateLimit,
+  SIGN_IN_RATE_LIMIT_KEY,
+  SIGNUP_RATE_LIMIT_KEY,
+  VERIFY_EMAIL_RATE_LIMIT_KEY,
+  type ApprovedAuthDatabase,
+} from "../helpers/approved-auth-database.ts";
+
+const env = process.env;
+const originalEnv = { ...env, DATABASE_URL: env.STITCHTRACK_E2E_DEVELOPMENT_URL };
+const target = getApprovedTestDatabase(originalEnv, [
+  "--allow-write",
+  "--database",
+  env.STITCHTRACK_AUTH_E2E_DATABASE || "",
+]);
+
+const ORIGIN = "http://localhost:3000";
+const CLIENT_TERMS_VERSION = "client-demo-2026-12-14";
+const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+const CLIENT_VERIFICATION_SUBJECT = "Your StitchTrack verification code";
+
+type StoredMail = {
+  to: string;
+  subject: string;
+  text: string;
+  file: string;
+  mtime: number;
+};
+
+function decryptStoredMail(file: string): StoredMail | undefined {
+  const directory = env.STITCHTRACK_E2E_MAIL_DIR!;
+  try {
+    const stored = JSON.parse(readFileSync(join(directory, file), "utf8"));
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      Buffer.from(env.STITCHTRACK_E2E_MAIL_KEY!, "hex"),
+      Buffer.from(stored.iv, "hex"),
+    );
+    decipher.setAuthTag(Buffer.from(stored.tag, "hex"));
+    const message = JSON.parse(
+      Buffer.concat([
+        decipher.update(Buffer.from(stored.ciphertext, "hex")),
+        decipher.final(),
+      ]).toString(),
+    );
+    if (
+      typeof message.to !== "string" ||
+      typeof message.subject !== "string" ||
+      typeof message.text !== "string"
+    ) {
+      return undefined;
+    }
+    return {
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      file,
+      mtime: statSync(join(directory, file)).mtimeMs,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function messageFor(email: string, subject: string): string | undefined {
+  for (const file of readdirSync(env.STITCHTRACK_E2E_MAIL_DIR!)) {
+    const message = decryptStoredMail(file);
+    if (message && message.to === email && message.subject === subject) {
+      return message.text;
+    }
+  }
+}
+
+function baselineMailFiles() {
+  return new Set(readdirSync(env.STITCHTRACK_E2E_MAIL_DIR!));
+}
+
+function newMailFor(
+  baseline: Set<string>,
+  recipient: string,
+  subject: string,
+) {
+  const matches: StoredMail[] = [];
+  for (const file of readdirSync(env.STITCHTRACK_E2E_MAIL_DIR!)) {
+    if (baseline.has(file)) continue;
+    const message = decryptStoredMail(file);
+    if (message && message.to === recipient && message.subject === subject) {
+      matches.push(message);
+    }
+  }
+  matches.sort((left, right) => right.mtime - left.mtime);
+  return matches[0];
+}
+
+async function waitForNewMail(
+  baseline: Set<string>,
+  recipient: string,
+  subject: string,
+) {
+  await expect
+    .poll(() => Boolean(newMailFor(baseline, recipient, subject)), {
+      timeout: 15_000,
+    })
+    .toBe(true);
+  const message = newMailFor(baseline, recipient, subject);
+  if (!message) throw new Error("Synthetic email was not delivered.");
+  return message;
+}
+
+function sixDigitCode(text: string) {
+  const match = text.match(/\b(\d{6})\b/);
+  expect(Boolean(match)).toBe(true);
+  const code = match![1];
+  expect(/^\d{6}$/.test(code)).toBe(true);
+  return code;
+}
+
+function panel(page: Page, label: "Fabric" | "Style") {
+  const imagesSection = page.locator(
+    'section[aria-labelledby="item-images-heading"]',
+  );
+  return imagesSection
+    .getByRole("heading", { name: label + " picture", exact: true })
+    .locator("..");
+}
+
+async function registerAndCreateBusiness(
+  page: Page,
+  db: ApprovedAuthDatabase,
+  email: string,
+  password: string,
+  businessName: string,
+) {
+  await resetSignupRateLimit(db);
+  await page.goto("/auth/signup");
+  await page.getByLabel("Your name").fill("Synthetic agreement browser tailor");
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/auth\/verify-email$/);
+  await expect
+    .poll(() => Boolean(messageFor(email, "Verify your StitchTrack email")))
+    .toBe(true);
+  const otp = messageFor(email, "Verify your StitchTrack email")!.match(
+    /\b(\d{6})\b/,
+  )![1];
+  const verificationForm = page
+    .locator("form")
+    .filter({ has: page.getByLabel("Six-digit code") });
+  await verificationForm.getByLabel("Email address").fill(email);
+  await verificationForm.getByLabel("Six-digit code").fill(otp);
+  await resetVerifyEmailRateLimit(db);
+  await verificationForm
+    .getByRole("button", { name: "Verify email", exact: true })
+    .click();
+  await expect(verificationForm.getByRole("status")).toContainText(
+    "Email verified",
+  );
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(page).toHaveURL(/\/auth\/login$/);
+  await resetSignInRateLimit(db);
+  const loginForm = page
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Sign in", exact: true }) });
+  await loginForm.getByLabel("Email address").fill(email);
+  await loginForm.getByLabel("Password", { exact: true }).fill(password);
+  await loginForm.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspace\/setup$/);
+  await page.getByLabel("Business name", { exact: true }).fill(businessName);
+  await page
+    .getByLabel("Business contact email", { exact: true })
+    .fill(email);
+  await page.getByRole("button", { name: "Create business", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspace$/);
+}
+
+async function freshClientContext(browser: Browser) {
+  const projectUse = test.info().project.use as {
+    viewport?: { width: number; height: number } | null;
+    userAgent?: string;
+    deviceScaleFactor?: number;
+    isMobile?: boolean;
+    hasTouch?: boolean;
+  };
+  return browser.newContext({
+    baseURL: ORIGIN,
+    ...(projectUse.viewport !== undefined
+      ? { viewport: projectUse.viewport }
+      : {}),
+    ...(projectUse.userAgent ? { userAgent: projectUse.userAgent } : {}),
+    ...(projectUse.deviceScaleFactor !== undefined
+      ? { deviceScaleFactor: projectUse.deviceScaleFactor }
+      : {}),
+    ...(projectUse.isMobile !== undefined
+      ? { isMobile: projectUse.isMobile }
+      : {}),
+    ...(projectUse.hasTouch !== undefined
+      ? { hasTouch: projectUse.hasTouch }
+      : {}),
+  });
+}
+
+async function nativeSubmit(page: Page, form: Locator) {
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (candidate) =>
+        candidate.isNavigationRequest() && candidate.method() === "POST",
+    ),
+    page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
+    form
+      .evaluate((element) => (element as HTMLFormElement).submit())
+      .catch(() => undefined),
+  ]);
+  await page.waitForLoadState("load");
+  return request;
+}
+
+async function markDocument(page: Page) {
+  await page.evaluate(() => {
+    (window as unknown as { __agreementPreHydrationMarker?: string }).__agreementPreHydrationMarker =
+      "present";
+  });
+}
+
+async function expectSameDocument(page: Page) {
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __agreementPreHydrationMarker?: string })
+          .__agreementPreHydrationMarker,
+    ),
+  ).toBe("present");
+}
+
+async function assertNoHorizontalOverflow(page: Page) {
+  const original = page.viewportSize();
+  try {
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+    }
+  } finally {
+    if (original) await page.setViewportSize(original);
+  }
+}
+
+const blockScriptsRoute = (route: Route) =>
+  route.request().resourceType() === "script"
+    ? route.abort()
+    : route.continue();
+
+test("tailor and client agreement workflow enforces readiness, conflict recovery, immutable history, relationship scope and private images", async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(300_000);
+  const tailorEmail = `agreement-tailor-${randomUUID()}@example.invalid`;
+  const password = "Synthetic-agreement-tailor-password-123";
+  const businessName = "Synthetic agreement studio " + randomUUID().slice(0, 8);
+  const clientEmail = `agreement-client-${randomUUID()}@example.invalid`;
+  const foreignClientEmail = `agreement-foreign-client-${randomUUID()}@example.invalid`;
+  const customerName = "Synthetic agreement customer " + randomUUID().slice(0, 8);
+  const foreignBusinessName =
+    "Synthetic foreign agreement studio " + randomUUID().slice(0, 8);
+  const foreignCustomerName =
+    "Synthetic foreign agreement customer " + randomUUID().slice(0, 8);
+
+  let ownerId = "";
+  let businessId = "";
+  let customerId = "";
+  let measurementV1Id = "";
+  let measurementV2Id = "";
+  let orderId = "";
+  let itemId = "";
+  let draftItemId = "";
+  let agreementId = "";
+  let foreignRelationshipId = "";
+  let clientContext: BrowserContext | undefined;
+
+  const userIds = new Set<string>();
+  const businessIds = new Set<string>();
+  const customerIds = new Set<string>();
+  const measurementIds = new Set<string>();
+  const orderIds = new Set<string>();
+  const itemIds = new Set<string>();
+  const verifiedEmailIds = new Set<string>();
+  const invitationIds = new Set<string>();
+  const relationshipIds = new Set<string>();
+  const emails = new Set<string>([tailorEmail, clientEmail, foreignClientEmail]);
+
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = env.STITCHTRACK_E2E_DEVELOPMENT_URL;
+  const db = await openApprovedAuthDatabase(target);
+  process.env.DATABASE_URL = previous;
+
+  const redJpeg = await sharp({
+    create: {
+      width: 44,
+      height: 32,
+      channels: 3,
+      background: { r: 200, g: 40, b: 40 },
+    },
+  })
+    .jpeg({ quality: 92 })
+    .toBuffer();
+  const greenPng = await sharp({
+    create: {
+      width: 18,
+      height: 18,
+      channels: 4,
+      background: { r: 40, g: 200, b: 80, alpha: 0.6 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const blueJpeg = await sharp({
+    create: {
+      width: 34,
+      height: 42,
+      channels: 3,
+      background: { r: 30, g: 40, b: 200 },
+    },
+  })
+    .jpeg({ quality: 92 })
+    .toBuffer();
+
+  try {
+    await registerAndCreateBusiness(
+      page,
+      db,
+      tailorEmail,
+      password,
+      businessName,
+    );
+    const owner = await db.user.findUniqueOrThrow({
+      where: { email: tailorEmail },
+    });
+    const business = await db.business.findUniqueOrThrow({
+      where: { ownerId: owner.id },
+    });
+    ownerId = owner.id;
+    businessId = business.id;
+    userIds.add(ownerId);
+    businessIds.add(businessId);
+
+    // Seed the customer, saved measurement versions, draft item and a second
+    // unsubmitted draft item for the same relationship. Pictures are uploaded
+    // through the real application below so the controlled image provider has
+    // the exact private bytes.
+    customerId = randomUUID();
+    await db.customer.create({
+      data: {
+        id: customerId,
+        businessId,
+        fullName: customerName,
+        email: clientEmail,
+      },
+    });
+    customerIds.add(customerId);
+    const measurementV1 = await db.measurementVersion.create({
+      data: {
+        businessId,
+        customerId,
+        version: 1,
+        unit: "CENTIMETRES",
+        note: "Historical agreement measurement.",
+        entries: {
+          create: [
+            { name: "Chest", value: "98.50", position: 0 },
+            { name: "Waist", value: "84.25", position: 1 },
+          ],
+        },
+      },
+    });
+    measurementV1Id = measurementV1.id;
+    measurementIds.add(measurementV1Id);
+    const measurementV2 = await db.measurementVersion.create({
+      data: {
+        businessId,
+        customerId,
+        version: 2,
+        unit: "CENTIMETRES",
+        note: "Edited draft measurement.",
+        entries: {
+          create: [{ name: "Hips", value: "77.00", position: 0 }],
+        },
+      },
+    });
+    measurementV2Id = measurementV2.id;
+    measurementIds.add(measurementV2Id);
+    const order = await db.order.create({
+      data: { id: randomUUID(), businessId, customerId },
+    });
+    orderId = order.id;
+    orderIds.add(orderId);
+    const item = await db.clothingItem.create({
+      data: {
+        id: randomUUID(),
+        orderId,
+        customerId,
+        description: "Initial submitted agreement draft",
+        notes: "Reviewed draft notes.",
+        fabricNotes: "Reviewed fabric notes.",
+        styleNotes: "Reviewed style notes.",
+        price: "1234.50",
+        deliveryDate: new Date("2030-01-15T00:00:00.000Z"),
+        measurementVersionId: measurementV1Id,
+        revision: 3,
+      },
+    });
+    itemId = item.id;
+    itemIds.add(itemId);
+    const draftItem = await db.clothingItem.create({
+      data: {
+        id: randomUUID(),
+        orderId,
+        customerId,
+        description: "Unsubmitted draft item that must stay private",
+        price: "55.00",
+        deliveryDate: new Date("2030-05-01T00:00:00.000Z"),
+      },
+    });
+    draftItemId = draftItem.id;
+    itemIds.add(draftItemId);
+
+    // Seed an independently authorized client relationship for the customer,
+    // plus an unrelated foreign relationship that must never be visible.
+    {
+      const normalizedClientEmail = clientEmail.trim().toLowerCase();
+      const userId = randomUUID();
+      await db.user.create({
+        data: {
+          id: userId,
+          name: normalizedClientEmail,
+          email: normalizedClientEmail,
+          emailVerified: true,
+        },
+      });
+      userIds.add(userId);
+      const verifiedEmailId = randomUUID();
+      await db.verifiedEmail.create({
+        data: {
+          id: verifiedEmailId,
+          userId,
+          email: normalizedClientEmail,
+          verifiedAt: new Date(),
+        },
+      });
+      verifiedEmailIds.add(verifiedEmailId);
+      const createdAt = new Date(Date.now() - 120_000);
+      const acceptedAt = new Date(createdAt.getTime() + 60_000);
+      const invitationId = randomUUID();
+      await db.clientInvitation.create({
+        data: {
+          id: invitationId,
+          businessId,
+          customerId,
+          email: normalizedClientEmail,
+          tokenHash: (randomUUID() + randomUUID()).replaceAll("-", ""),
+          state: "ACCEPTED",
+          deliveryState: "PENDING",
+          createdAt,
+          expiresAt: new Date(
+            createdAt.getTime() + INVITATION_LIFETIME_MS,
+          ),
+          acceptedAt,
+          acceptedByUserId: userId,
+          acceptedEmailId: verifiedEmailId,
+          updatedAt: acceptedAt,
+        },
+      });
+      invitationIds.add(invitationId);
+      const relationshipId = randomUUID();
+      const authorizedAt = new Date();
+      await db.clientRelationship.create({
+        data: {
+          id: relationshipId,
+          businessId,
+          customerId,
+          userId,
+          invitationId,
+          verifiedEmailId,
+          email: normalizedClientEmail,
+          state: "ACTIVE",
+          authorizedAt,
+          createdAt: authorizedAt,
+          updatedAt: authorizedAt,
+        },
+      });
+      relationshipIds.add(relationshipId);
+      await db.clientTermsAcceptance.create({
+        data: {
+          id: randomUUID(),
+          userId,
+          termsVersion: CLIENT_TERMS_VERSION,
+          acceptedAt: authorizedAt,
+        },
+      });
+    }
+    const foreignOwnerId = randomUUID();
+    await db.user.create({
+      data: {
+        id: foreignOwnerId,
+        name: "Synthetic foreign owner",
+        email: `foreign-owner-${randomUUID()}@example.invalid`,
+        emailVerified: true,
+      },
+    });
+    userIds.add(foreignOwnerId);
+    const foreignBusinessId = randomUUID();
+    await db.business.create({
+      data: {
+        id: foreignBusinessId,
+        name: foreignBusinessName,
+        contactEmail: "foreign-studio@example.invalid",
+        ownerId: foreignOwnerId,
+      },
+    });
+    businessIds.add(foreignBusinessId);
+    const foreignCustomerId = randomUUID();
+    await db.customer.create({
+      data: {
+        id: foreignCustomerId,
+        businessId: foreignBusinessId,
+        fullName: foreignCustomerName,
+        email: foreignClientEmail.trim().toLowerCase(),
+      },
+    });
+    customerIds.add(foreignCustomerId);
+    {
+      const normalizedForeignEmail = foreignClientEmail.trim().toLowerCase();
+      const foreignUserId = randomUUID();
+      await db.user.create({
+        data: {
+          id: foreignUserId,
+          name: normalizedForeignEmail,
+          email: normalizedForeignEmail,
+          emailVerified: true,
+        },
+      });
+      userIds.add(foreignUserId);
+      const foreignVerifiedId = randomUUID();
+      await db.verifiedEmail.create({
+        data: {
+          id: foreignVerifiedId,
+          userId: foreignUserId,
+          email: normalizedForeignEmail,
+          verifiedAt: new Date(),
+        },
+      });
+      verifiedEmailIds.add(foreignVerifiedId);
+      const createdAt = new Date(Date.now() - 120_000);
+      const acceptedAt = new Date(createdAt.getTime() + 60_000);
+      const foreignInvitationId = randomUUID();
+      await db.clientInvitation.create({
+        data: {
+          id: foreignInvitationId,
+          businessId: foreignBusinessId,
+          customerId: foreignCustomerId,
+          email: normalizedForeignEmail,
+          tokenHash: (randomUUID() + randomUUID()).replaceAll("-", ""),
+          state: "ACCEPTED",
+          deliveryState: "PENDING",
+          createdAt,
+          expiresAt: new Date(
+            createdAt.getTime() + INVITATION_LIFETIME_MS,
+          ),
+          acceptedAt,
+          acceptedByUserId: foreignUserId,
+          acceptedEmailId: foreignVerifiedId,
+          updatedAt: acceptedAt,
+        },
+      });
+      invitationIds.add(foreignInvitationId);
+      foreignRelationshipId = randomUUID();
+      const authorizedAt = new Date();
+      await db.clientRelationship.create({
+        data: {
+          id: foreignRelationshipId,
+          businessId: foreignBusinessId,
+          customerId: foreignCustomerId,
+          userId: foreignUserId,
+          invitationId: foreignInvitationId,
+          verifiedEmailId: foreignVerifiedId,
+          email: normalizedForeignEmail,
+          state: "ACTIVE",
+          authorizedAt,
+          createdAt: authorizedAt,
+          updatedAt: authorizedAt,
+        },
+      });
+      relationshipIds.add(foreignRelationshipId);
+      await db.clientTermsAcceptance.create({
+        data: {
+          id: randomUUID(),
+          userId: foreignUserId,
+          termsVersion: CLIENT_TERMS_VERSION,
+          acceptedAt: authorizedAt,
+        },
+      });
+    }
+
+    const itemUrl = "/workspace/orders/" + orderId + "/items/" + itemId;
+    await page.goto(itemUrl);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Clothing item details",
+    );
+
+    const submissionSection = page.locator(
+      'section[aria-labelledby="agreement-submission-heading"]',
+    );
+    const readinessSection = submissionSection.locator(
+      'section[aria-labelledby="agreement-readiness-heading"]',
+    );
+    const reviewSection = submissionSection.locator(
+      'section[aria-labelledby="agreement-review-heading"]',
+    );
+    const agreementForm = page.getByRole("form", {
+      name: "Submit agreement for client review",
+    });
+    const confirmation = agreementForm.getByRole("checkbox");
+    const submitButton = agreementForm.getByRole("button");
+
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This draft is not ready to submit. Resolve the missing or invalid requirements below.",
+    );
+    const requirementList = readinessSection.getByRole("list", {
+      name: "Agreement readiness requirements",
+    });
+    await expect(requirementList).toContainText("Description: Ready");
+    await expect(requirementList).toContainText(
+      "Measurement version: Ready",
+    );
+    await expect(requirementList).toContainText("Fabric picture: Missing");
+    await expect(requirementList).toContainText("Style picture: Missing");
+    await expect(requirementList).toContainText("Proposed price: Ready");
+    await expect(requirementList).toContainText(
+      "Proposed delivery date: Ready",
+    );
+    await expect(confirmation).toBeDisabled();
+    await expect(submitButton).toBeDisabled();
+
+    // Upload both draft pictures through the real application proxy.
+    const initialFabricPanel = panel(page, "Fabric");
+    await initialFabricPanel.getByLabel("Choose fabric picture").setInputFiles({
+      name: "agreement-fabric.jpg",
+      mimeType: "image/jpeg",
+      buffer: redJpeg,
+    });
+    await initialFabricPanel
+      .getByRole("button", { name: "Upload picture", exact: true })
+      .click();
+    await expect(
+      page.getByText("Fabric picture saved.", { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    const initialStylePanel = panel(page, "Style");
+    await initialStylePanel.getByLabel("Choose style picture").setInputFiles({
+      name: "agreement-style.png",
+      mimeType: "image/png",
+      buffer: greenPng,
+    });
+    await initialStylePanel
+      .getByRole("button", { name: "Upload picture", exact: true })
+      .click();
+    await expect(
+      page.getByText("Style picture saved.", { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This draft is ready to submit for client review.",
+    );
+    await expect(requirementList).toContainText("Fabric picture: Ready");
+    await expect(requirementList).toContainText("Style picture: Ready");
+    await expect(agreementForm).toHaveAttribute("method", "post");
+    await expect(agreementForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(confirmation).toBeEnabled();
+    await expect(submitButton).toBeDisabled();
+    await expect(reviewSection).toContainText(
+      "Initial submitted agreement draft",
+    );
+    await expect(reviewSection).toContainText("₦1,234.50");
+
+    // Script execution disabled: the server-rendered submission form must stay
+    // inert and a native form submission must not create an agreement.
+    const agreementPosts: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/agreements")
+      ) {
+        agreementPosts.push(request.url());
+      }
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setScriptExecutionDisabled", { value: true });
+    await page.reload();
+    // With all script execution disabled the workspace loading boundary remains
+    // visible and Next.js leaves the streamed server-rendered page in hidden
+    // markup, so the inert form must be matched from that hidden markup.
+    const disabledForm = page.getByRole("form", {
+      name: "Submit agreement for client review",
+      includeHidden: true,
+    });
+    await expect(disabledForm).toHaveAttribute("method", "post");
+    await expect(disabledForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      disabledForm.getByRole("checkbox", { includeHidden: true }),
+    ).toBeDisabled();
+    await expect(
+      disabledForm.getByRole("button", { includeHidden: true }),
+    ).toBeDisabled();
+    await markDocument(page);
+    await disabledForm
+      .getByRole("checkbox", { includeHidden: true })
+      .press("Enter")
+      .catch(() => undefined);
+    await page.waitForTimeout(250);
+    await expectSameDocument(page);
+    await expect(page).toHaveURL(new RegExp(itemUrl.replace(/\//g, "\\/") + "$"));
+    const disabledPost = await nativeSubmit(page, disabledForm);
+    expect(disabledPost.method()).toBe("POST");
+    expect(new URL(disabledPost.url()).pathname).toBe(itemUrl);
+    expect(new URL(disabledPost.url()).search).toBe("");
+    expect(agreementPosts).toEqual([]);
+    expect(
+      await db.agreementVersion.count({ where: { clothingItemId: itemId } }),
+    ).toBe(0);
+    await cdp.send("Emulation.setScriptExecutionDisabled", { value: false });
+
+    // External scripts blocked: the server-rendered form remains inert.
+    await page.route("**/*", blockScriptsRoute);
+    await page.goto(itemUrl);
+    const blockedForm = page.getByRole("form", {
+      name: "Submit agreement for client review",
+    });
+    await expect(blockedForm).toHaveAttribute("method", "post");
+    await expect(blockedForm).toHaveAttribute("aria-busy", "true");
+    await expect(blockedForm.getByRole("checkbox")).toBeDisabled();
+    await expect(blockedForm.getByRole("button")).toBeDisabled();
+    const blockedPost = await nativeSubmit(page, blockedForm);
+    expect(blockedPost.method()).toBe("POST");
+    expect(new URL(blockedPost.url()).pathname).toBe(itemUrl);
+    expect(agreementPosts).toEqual([]);
+    expect(
+      await db.agreementVersion.count({ where: { clothingItemId: itemId } }),
+    ).toBe(0);
+    await page.unroute("**/*", blockScriptsRoute);
+
+    // Delayed scripts: the form stays inert until hydration is released.
+    let releaseHydration!: () => void;
+    const hydrationGate = new Promise<void>((resolve) => {
+      releaseHydration = resolve;
+    });
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await hydrationGate;
+      await route.continue();
+    });
+    await page.goto(itemUrl, { waitUntil: "domcontentloaded" });
+    const delayedForm = page.getByRole("form", {
+      name: "Submit agreement for client review",
+    });
+    await expect(delayedForm).toHaveAttribute("aria-busy", "true");
+    await expect(delayedForm.getByRole("checkbox")).toBeDisabled();
+    await expect(delayedForm.getByRole("button")).toBeDisabled();
+    releaseHydration();
+    await expect(delayedForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(delayedForm.getByRole("checkbox")).toBeEnabled();
+    await page.unroute("**/_next/static/**/*.js");
+
+    // Force a stale revision: the external draft edit happens after this page
+    // was reviewed but before submission. The server must refuse the stale
+    // revision, the UI must reload the draft and clear confirmation, and the
+    // subsequent explicit review must succeed once.
+    await expect(confirmation).toBeEnabled();
+    await expect(agreementForm).toContainText("draft revision 3");
+    await confirmation.check();
+    await expect(submitButton).toBeEnabled();
+    await db.clothingItem.update({
+      where: { id: itemId },
+      data: {
+        description: "Refreshed draft terms before submission",
+        revision: { increment: 1 },
+      },
+    });
+    await submitButton.click();
+    const conflictAlert = agreementForm.getByRole("alert");
+    await expect(conflictAlert).toContainText(
+      "This clothing item changed while you were preparing the agreement. Reload and try again.",
+    );
+    await expect(submissionSection).toContainText(
+      "Refreshed draft terms before submission",
+    );
+    await expect(confirmation).not.toBeChecked();
+    await expect(confirmation).toBeEnabled({ timeout: 30_000 });
+    await expect(submitButton).toBeDisabled();
+    expect(await db.agreementVersion.count({ where: { clothingItemId: itemId } })).toBe(
+      0,
+    );
+
+    await confirmation.check();
+    await expect(submitButton).toBeEnabled();
+    await submitButton.click();
+    const historySection = page.locator(
+      'section[aria-labelledby="item-agreements-heading"]',
+    );
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 1",
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(agreementForm.getByRole("button")).toHaveText(
+      "Agreement version submitted",
+    );
+    await expect(agreementForm.getByRole("button")).toBeDisabled();
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This clothing item already has a submitted agreement version awaiting a decision and cannot be submitted again.",
+    );
+    await expect(
+      page.getByText("Submitted agreement version 1", { exact: true }).first(),
+    ).toBeVisible();
+
+    const submittedAgreement = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, state: "SUBMITTED" },
+      include: { images: { include: { asset: true } } },
+    });
+    agreementId = submittedAgreement.id;
+    expect(submittedAgreement.version).toBe(1);
+    expect(submittedAgreement.description).toBe(
+      "Refreshed draft terms before submission",
+    );
+    expect(submittedAgreement.price.toFixed(2)).toBe("1234.50");
+    expect(submittedAgreement.deliveryDate.toISOString().slice(0, 10)).toBe(
+      "2030-01-15",
+    );
+    expect(submittedAgreement.measurementVersionId).toBe(measurementV1Id);
+    expect(submittedAgreement.sourceRevision).toBe(4);
+    expect(
+      await db.agreementVersion.count({ where: { clothingItemId: itemId } }),
+    ).toBe(1);
+    const historicalFabric = submittedAgreement.images.find(
+      (image) => image.kind === "FABRIC",
+    )!;
+    const historicalStyle = submittedAgreement.images.find(
+      (image) => image.kind === "STYLE",
+    )!;
+    expect(historicalFabric.asset.originalSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(historicalFabric.asset.previewSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(historicalStyle.asset.originalSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(historicalStyle.asset.previewSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Historical integrity: edit the draft and replace the fabric picture
+    // after submission. The submitted version and its pictures must not move.
+    await db.clothingItem.update({
+      where: { id: itemId },
+      data: {
+        description: "Edited draft after submission",
+        notes: "Edited draft notes",
+        price: "999.99",
+        deliveryDate: new Date("2031-02-01T00:00:00.000Z"),
+        measurementVersionId: measurementV2Id,
+        revision: { increment: 1 },
+      },
+    });
+    await page.reload();
+    const imageManagement = page.locator(
+      'section[aria-labelledby="item-images-heading"]',
+    );
+    await expect(
+      imageManagement.getByRole("heading", { name: "Fabric picture", exact: true }),
+    ).toBeVisible();
+    const replaceFabricPanel = panel(page, "Fabric");
+    await expect(
+      replaceFabricPanel.getByLabel("Replace fabric picture"),
+    ).toBeVisible({ timeout: 30_000 });
+    await replaceFabricPanel
+      .getByLabel("Replace fabric picture")
+      .setInputFiles({
+        name: "agreement-fabric-replacement.jpg",
+        mimeType: "image/jpeg",
+        buffer: blueJpeg,
+      });
+    await replaceFabricPanel
+      .getByRole("button", { name: "Replace picture", exact: true })
+      .click();
+    await expect(
+      page.getByText("Fabric picture saved.", { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    const replacementPointer = await db.clothingItemImage.findUniqueOrThrow({
+      where: {
+        clothingItemId_kind: { clothingItemId: itemId, kind: "FABRIC" },
+      },
+    });
+    expect(replacementPointer.assetId).not.toBe(historicalFabric.assetId);
+
+    await page.reload();
+    const draftValuesSection = page.locator(
+      'section[aria-labelledby="item-details-heading"]',
+    );
+    await expect(draftValuesSection).toContainText(
+      "Edited draft after submission",
+    );
+    await expect(draftValuesSection).toContainText("₦999.99");
+    await expect(draftValuesSection).toContainText("Version 2");
+    await expect(draftValuesSection).toContainText("Hips");
+    await expect(draftValuesSection).toContainText("77.00");
+
+    const historyArticle = historySection.locator("article");
+    await expect(historyArticle).toContainText(
+      "Refreshed draft terms before submission",
+    );
+    await expect(historyArticle).toContainText("₦1,234.50");
+    await expect(historyArticle).toContainText("2030-01-15");
+    await expect(historyArticle).toContainText("Chest");
+    await expect(historyArticle).toContainText("98.50");
+    await expect(historyArticle).toContainText("Waist");
+    await expect(historyArticle).toContainText("84.25");
+    await expect(historyArticle).not.toContainText(
+      "Edited draft after submission",
+    );
+    await expect(historyArticle).not.toContainText("₦999.99");
+    await expect(historyArticle).not.toContainText("Hips");
+    await expect(historyArticle).not.toContainText("77.00");
+
+    const historicalFabricImage = historyArticle.getByRole("img", {
+      name: "Fabric picture preserved in submitted agreement version 1",
+    });
+    const historicalFabricPreviewSrc =
+      await historicalFabricImage.getAttribute("src");
+    expect(historicalFabricPreviewSrc).toBe(
+      "/api/orders/" +
+        orderId +
+        "/items/" +
+        itemId +
+        "/agreements/" +
+        agreementId +
+        "/images/fabric/preview",
+    );
+    const historicalFabricPreviewResponse = await page.request.get(
+      historicalFabricPreviewSrc!,
+    );
+    expect(historicalFabricPreviewResponse.status()).toBe(200);
+    expect(historicalFabricPreviewResponse.headers()["content-type"]).toBe(
+      "image/webp",
+    );
+    expect(historicalFabricPreviewResponse.headers()["cache-control"]).toBe(
+      "private, no-store, max-age=0",
+    );
+    expect(historicalFabricPreviewResponse.headers()["referrer-policy"]).toBe(
+      "no-referrer",
+    );
+    const historicalPreviewBytes =
+      await historicalFabricPreviewResponse.body();
+    expect(
+      createHash("sha256").update(historicalPreviewBytes).digest("hex"),
+    ).toBe(historicalFabric.asset.previewSha256);
+    expect(historicalPreviewBytes.length).toBe(
+      historicalFabric.asset.previewBytes,
+    );
+    const historicalFabricOriginalResponse = await page.request.get(
+      historicalFabricPreviewSrc!.replace(/\/preview$/, "/original"),
+    );
+    expect(historicalFabricOriginalResponse.status()).toBe(200);
+    expect(historicalFabricOriginalResponse.headers()["content-type"]).toBe(
+      "image/jpeg",
+    );
+    expect(
+      createHash("sha256")
+        .update(await historicalFabricOriginalResponse.body())
+        .digest("hex"),
+    ).toBe(historicalFabric.asset.originalSha256);
+
+    const currentFabricImage = page.locator(
+      'section[aria-labelledby="item-images-heading"] img[alt="Fabric picture for this clothing item"]',
+    );
+    const currentFabricSrc = await currentFabricImage.getAttribute("src");
+    expect(currentFabricSrc).toBe(
+      "/api/orders/" + orderId + "/items/" + itemId + "/images/fabric/preview",
+    );
+    const currentPreviewResponse = await page.request.get(currentFabricSrc!);
+    expect(currentPreviewResponse.status()).toBe(200);
+    const currentPreviewHash = createHash("sha256")
+      .update(await currentPreviewResponse.body())
+      .digest("hex");
+    expect(currentPreviewHash).not.toBe(historicalFabric.asset.previewSha256);
+
+    await assertNoHorizontalOverflow(page);
+
+    // Client returning login through the real OTP interface.
+    clientContext = await freshClientContext(browser);
+    const clientPage = await clientContext.newPage();
+    const clientApiRequests: string[] = [];
+    clientPage.on("request", (request) =>
+      clientApiRequests.push(request.url()),
+    );
+    await clientPage.goto("/client/login");
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("Welcome back.");
+    const loginEmailForm = clientPage
+      .locator("form")
+      .filter({
+        has: clientPage.getByRole("button", {
+          name: "Send verification code",
+          exact: true,
+        }),
+      });
+    await expect(loginEmailForm).toHaveAttribute("method", "post");
+    await expect(
+      loginEmailForm.getByRole("button", {
+        name: "Send verification code",
+        exact: true,
+      }),
+    ).toBeEnabled({ timeout: 30_000 });
+    await loginEmailForm.getByLabel("Email address").fill(clientEmail);
+    await resetClientChallengeRateLimits(db, clientEmail);
+    const mailBaseline = baselineMailFiles();
+    const challengeResponsePromise = clientPage.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          "/api/client/returning-login/challenge" &&
+        response.request().method() === "POST",
+    );
+    await loginEmailForm
+      .getByRole("button", { name: "Send verification code", exact: true })
+      .click();
+    const challengeResponse = await challengeResponsePromise;
+    expect(challengeResponse.status()).toBe(200);
+    const challengeMail = await waitForNewMail(
+      mailBaseline,
+      clientEmail.trim().toLowerCase(),
+      CLIENT_VERIFICATION_SUBJECT,
+    );
+    const loginOtp = sixDigitCode(challengeMail.text);
+    const loginCodeForm = clientPage
+      .locator("form")
+      .filter({
+        has: clientPage.getByRole("button", {
+          name: "Sign in",
+          exact: true,
+        }),
+      });
+    await loginCodeForm.getByLabel("Six-digit code").fill(loginOtp);
+    await loginCodeForm
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await expect(clientPage).toHaveURL(/\/client$/);
+    await expect(clientPage.getByRole("heading", { level: 1 })).toHaveText(
+      "Your client access",
+    );
+
+    const relationshipsSection = clientPage.locator(
+      'section[aria-labelledby="client-relationships-heading"]',
+    );
+    const relationshipCard = relationshipsSection.locator("li");
+    await expect(relationshipCard).toHaveCount(1);
+    await expect(
+      relationshipCard.getByRole("heading", { level: 3 }),
+    ).toHaveText(businessName);
+    await expect(relationshipCard).toContainText(
+      `Customer record: ${customerName}`,
+    );
+    await expect(relationshipCard).not.toContainText(
+      foreignBusinessName,
+    );
+    await expect(relationshipCard).not.toContainText(
+      foreignCustomerName,
+    );
+
+    const relationshipLink = relationshipCard.getByRole("link", {
+      name: `Open submitted agreements for ${businessName}`,
+    });
+    await expect(relationshipLink).toBeVisible();
+    const relationshipHref = await relationshipLink.getAttribute("href");
+    if (!relationshipHref) throw new Error("Relationship link is missing its href.");
+    expect(relationshipHref).toMatch(/^\/client\/relationships\/[^/]+$/);
+    // next dev compiles this new route on demand during the first navigation.
+    // Wait for the real link navigation response before checking the URL update.
+    const relationshipNavigation = clientPage.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === relationshipHref &&
+        response.request().headers()["next-router-prefetch"] !== "1",
+    );
+    await relationshipLink.click();
+    const relationshipResponse = await relationshipNavigation;
+    expect(relationshipResponse.status()).toBe(200);
+    await expect(clientPage).toHaveURL(/\/client\/relationships\/[^/]+$/);
+    const relationshipId = new URL(clientPage.url()).pathname
+      .split("/")
+      .filter(Boolean)
+      .pop()!;
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText(`Submitted agreements for ${businessName}`);
+    await expect(clientPage.locator("main")).toContainText(
+      `Customer record: ${customerName}`,
+    );
+    await expect(clientPage.locator("main")).toContainText(
+      "Only submitted agreement versions for this authorized business relationship are shown.",
+    );
+    await expect(clientPage.locator("main")).not.toContainText(
+      "Unsubmitted draft item that must stay private",
+    );
+    await expect(clientPage.locator("main")).not.toContainText(
+      "Edited draft after submission",
+    );
+    await expect(clientPage.locator("main")).not.toContainText("₦999.99");
+    await expect(clientPage.locator("main")).not.toContainText("Hips");
+    await expect(clientPage.locator("main")).not.toContainText("77.00");
+    for (const forbidden of [
+      "idempotencyKey",
+      "requestFingerprint",
+      "sourceRevision",
+      "providerEnvironment",
+      "originalProviderPublicId",
+      "previewProviderPublicId",
+      "assetId",
+    ]) {
+      await expect(clientPage.locator("main")).not.toContainText(forbidden);
+    }
+
+    const clientAgreementArticle = clientPage
+      .locator("main article")
+      .filter({ hasText: "Refreshed draft terms before submission" });
+    await expect(clientAgreementArticle).toHaveCount(1);
+    await expect(
+      clientAgreementArticle.getByRole("heading", {
+        name: "Submitted agreement version 1",
+      }),
+    ).toBeVisible();
+    await expect(clientAgreementArticle).toContainText(
+      "Refreshed draft terms before submission",
+    );
+    await expect(clientAgreementArticle).toContainText("₦1,234.50");
+    await expect(clientAgreementArticle).toContainText("2030-01-15");
+    await expect(clientAgreementArticle).toContainText("Submitted");
+    await expect(clientAgreementArticle).toContainText("Chest");
+    await expect(clientAgreementArticle).toContainText("98.50");
+    await expect(clientAgreementArticle).toContainText("Waist");
+    await expect(clientAgreementArticle).toContainText("84.25");
+    await expect(clientAgreementArticle).toContainText(
+      "Historical agreement measurement.",
+    );
+    await expect(clientAgreementArticle).not.toContainText(
+      "Unsubmitted draft item that must stay private",
+    );
+
+    const clientFabricImg = clientAgreementArticle.getByRole("img", {
+      name: "Fabric picture preserved in submitted agreement version 1",
+    });
+    const clientFabricSrc = await clientFabricImg.getAttribute("src");
+    expect(clientFabricSrc).toBe(
+      "/api/client/relationships/" +
+        relationshipId +
+        "/agreements/" +
+        agreementId +
+        "/images/fabric/preview",
+    );
+    const clientFabricResponse = await clientPage.request.get(
+      clientFabricSrc!,
+    );
+    expect(clientFabricResponse.status()).toBe(200);
+    expect(clientFabricResponse.headers()["cache-control"]).toBe(
+      "private, no-store, max-age=0",
+    );
+    expect(clientFabricResponse.headers()["cdn-cache-control"]).toBe(
+      "no-store",
+    );
+    expect(
+      clientFabricResponse.headers()["cross-origin-resource-policy"],
+    ).toBe("same-origin");
+    expect(clientFabricResponse.headers()["x-content-type-options"]).toBe(
+      "nosniff",
+    );
+    expect(clientFabricResponse.headers()["referrer-policy"]).toBe(
+      "no-referrer",
+    );
+    expect(clientFabricResponse.headers()["content-security-policy"]).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(
+      createHash("sha256")
+        .update(await clientFabricResponse.body())
+        .digest("hex"),
+    ).toBe(historicalFabric.asset.previewSha256);
+
+    const clientFabricOriginal = await clientPage.request.get(
+      clientFabricSrc!.replace(/\/preview$/, "/original"),
+    );
+    expect(clientFabricOriginal.status()).toBe(200);
+    expect(clientFabricOriginal.headers()["content-type"]).toBe("image/jpeg");
+    expect(
+      createHash("sha256")
+        .update(await clientFabricOriginal.body())
+        .digest("hex"),
+    ).toBe(historicalFabric.asset.originalSha256);
+
+    const clientStyleImg = clientAgreementArticle.getByRole("img", {
+      name: "Style picture preserved in submitted agreement version 1",
+    });
+    const clientStyleSrc = await clientStyleImg.getAttribute("src");
+    const clientStyleResponse = await clientPage.request.get(clientStyleSrc!);
+    expect(clientStyleResponse.status()).toBe(200);
+    expect(clientStyleResponse.headers()["content-type"]).toBe("image/webp");
+    expect(
+      createHash("sha256")
+        .update(await clientStyleResponse.body())
+        .digest("hex"),
+    ).toBe(historicalStyle.asset.previewSha256);
+
+    // A browser/API context without cookies can never read the agreement or
+    // its private historical pictures.
+    expect(
+      (
+        await request.get(
+          "/api/client/relationships/" + relationshipId + "/agreements",
+        )
+      ).status(),
+    ).toBe(401);
+    expect((await request.get(clientFabricSrc!)).status()).toBe(401);
+
+    // The same client cannot cross into the unrelated foreign relationship or
+    // guess an agreement identifier outside its authorized relationship.
+    const foreignListResponse = await clientPage.request.get(
+      "/api/client/relationships/" +
+        foreignRelationshipId +
+        "/agreements",
+    );
+    expect(foreignListResponse.status()).toBe(404);
+    const foreignListText = await foreignListResponse.text();
+    expect(foreignListText.includes(foreignBusinessName)).toBe(false);
+    expect(foreignListText.includes(foreignCustomerName)).toBe(false);
+    await clientPage.goto(
+      "/client/relationships/" + foreignRelationshipId,
+    );
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("Agreement not available");
+    await expect(clientPage.locator("main")).not.toContainText(
+      foreignBusinessName,
+    );
+    await expect(clientPage.locator("main")).not.toContainText(
+      foreignCustomerName,
+    );
+
+    const foreignAgreementId = randomUUID();
+    await clientPage.goto(
+      "/client/relationships/" +
+        relationshipId +
+        "/agreements/" +
+        foreignAgreementId,
+    );
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("Agreement not available");
+
+    // Navigate from the authorized relationship list to the dedicated detail
+    // page. The submitted terms stay the same immutable snapshot.
+    await clientPage.goto("/client/relationships/" + relationshipId);
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText(`Submitted agreements for ${businessName}`);
+    await assertNoHorizontalOverflow(clientPage);
+    await clientPage
+      .getByRole("link", {
+        name: "Open submitted agreement version 1 page",
+      })
+      .click();
+    await expect(clientPage).toHaveURL(
+      new RegExp(
+        "/client/relationships/" + relationshipId + "/agreements/" + agreementId + "$",
+      ),
+    );
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("Submitted agreement");
+    const clientDetailArticle = clientPage.locator("main article");
+    await expect(clientDetailArticle).toContainText(
+      "Refreshed draft terms before submission",
+    );
+    await expect(clientDetailArticle).toContainText("₦1,234.50");
+    await expect(clientDetailArticle).toContainText("2030-01-15");
+    await expect(clientDetailArticle).toContainText("98.50");
+    await expect(clientDetailArticle).toContainText("84.25");
+    await expect(clientDetailArticle).not.toContainText(
+      "Edited draft after submission",
+    );
+    await expect(clientDetailArticle).not.toContainText("₦999.99");
+    await expect(
+      clientPage.getByRole("link", {
+        name: `Back to submitted agreements for ${businessName}`,
+      }),
+    ).toBeVisible();
+
+    // Revocation immediately removes all submitted agreement access while
+    // keeping the response generic.
+    await db.clientRelationship.update({
+      where: { id: relationshipId },
+      data: { state: "REVOKED", revokedAt: new Date() },
+    });
+    await clientPage.reload();
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("No client access");
+    await expect(clientPage.locator("main")).not.toContainText(
+      "Refreshed draft terms before submission",
+    );
+    await expect(clientPage.locator("main")).not.toContainText("₦1,234.50");
+    const revokedListResponse = await clientPage.request.get(
+      "/api/client/relationships/" + relationshipId + "/agreements",
+    );
+    expect(revokedListResponse.status()).toBe(404);
+    const revokedListPayload = await revokedListResponse.text();
+    expect(revokedListPayload.includes("Refreshed draft terms")).toBe(false);
+    expect((await clientPage.request.get(clientFabricSrc!)).status()).toBe(
+      404,
+    );
+    await clientPage.goto("/client/relationships/" + relationshipId);
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("No client access");
+    expect(clientApiRequests.some((url) => url.includes("includeDrafts"))).toBe(
+      false,
+    );
+
+    // The unrelated draft item remains separate from submitted history.
+    expect(
+      await db.agreementVersion.count({ where: { clothingItemId: draftItemId } }),
+    ).toBe(0);
+  } finally {
+    if (clientContext) await clientContext.close().catch(() => undefined);
+    try {
+      if (orderIds.size) {
+        await db.agreementVersionImage.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.agreementVersion.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.imageUploadOperation.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.clothingItemImage.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.imageAsset.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.clothingItem.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.order.deleteMany({ where: { id: { in: [...orderIds] } } });
+      }
+      if (customerIds.size) {
+        await db.measurementEntry.deleteMany({
+          where: { version: { customerId: { in: [...customerIds] } } },
+        });
+        await db.measurementVersion.deleteMany({
+          where: { customerId: { in: [...customerIds] } },
+        });
+      }
+      if (relationshipIds.size) {
+        await db.clientRelationship.deleteMany({
+          where: { id: { in: [...relationshipIds] } },
+        });
+      }
+      if (invitationIds.size) {
+        await db.clientInvitation.deleteMany({
+          where: { id: { in: [...invitationIds] } },
+        });
+      }
+      if (userIds.size) {
+        await db.clientTermsAcceptance.deleteMany({
+          where: { userId: { in: [...userIds] } },
+        });
+        await db.session.deleteMany({
+          where: { userId: { in: [...userIds] } },
+        });
+      }
+      if (verifiedEmailIds.size) {
+        await db.verifiedEmail.deleteMany({
+          where: { id: { in: [...verifiedEmailIds] } },
+        });
+      }
+      const emailList = [...emails];
+      if (emailList.length) {
+        await db.clientChallenge.deleteMany({
+          where: { email: { in: emailList } },
+        });
+        await db.verification.deleteMany({
+          where: {
+            identifier: {
+              in: emailList.map((email) => "email-verification-otp-" + email),
+            },
+          },
+        });
+      }
+      if (customerIds.size) {
+        await db.customer.deleteMany({
+          where: { id: { in: [...customerIds] } },
+        });
+      }
+      if (businessIds.size) {
+        await db.business.deleteMany({
+          where: { id: { in: [...businessIds] } },
+        });
+      }
+      if (ownerId) {
+        await db.tailorEnrollment.deleteMany({ where: { userId: ownerId } });
+      }
+      if (userIds.size) {
+        await db.account.deleteMany({
+          where: { userId: { in: [...userIds] } },
+        });
+        await db.user.deleteMany({ where: { id: { in: [...userIds] } } });
+      }
+      const secret = env.BETTER_AUTH_SECRET;
+      const rateLimitKeys = new Set<string>([
+        SIGNUP_RATE_LIMIT_KEY,
+        SIGN_IN_RATE_LIMIT_KEY,
+        VERIFY_EMAIL_RATE_LIMIT_KEY,
+      ]);
+      if (secret) {
+        for (const email of emailList) {
+          for (const cleanup of clientChallengeRateLimitCleanups(
+            secret,
+            email,
+          )) {
+            rateLimitKeys.add(cleanup.where.key);
+          }
+        }
+      }
+      await db.rateLimit.deleteMany({
+        where: { key: { in: [...rateLimitKeys] } },
+      });
+    } catch {
+      /* Synthetic cleanup is reported by the guarded runner if it cannot complete. */
+    }
+    await db.$disconnect();
+  }
+});

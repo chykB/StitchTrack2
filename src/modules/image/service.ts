@@ -10,6 +10,7 @@ import { requireOrderItem } from "../order/authorization.ts";
 import {
   IMAGE_CONTENT_TYPES,
   IMAGE_FAILURE_CODES,
+  IMAGE_KINDS,
   IMAGE_UPLOAD_LEASE_MS,
   IMAGE_UPLOAD_TOTAL_TIMEOUT_MS,
   IMAGE_UNCERTAIN_RECHECK_MS,
@@ -73,7 +74,12 @@ function formatValue(value: string): ImageFormatValue {
   throw new RequestError(503, "A stored picture has an unsupported format.");
 }
 
-function fileProfile(format: string, width: number, height: number, bytes: number): ImageFileProfile {
+export function imageFileProfile(
+  format: string,
+  width: number,
+  height: number,
+  bytes: number,
+): ImageFileProfile {
   return { format: formatValue(format), width, height, bytes };
 }
 
@@ -83,8 +89,18 @@ export function imageAssetProfile(asset: ImageAsset): ImageAssetProfile {
     assetId: asset.id,
     kind: asset.kind,
     createdAt: asset.createdAt.toISOString(),
-    original: fileProfile(asset.originalFormat, asset.originalWidth, asset.originalHeight, asset.originalBytes),
-    preview: fileProfile(asset.previewFormat, asset.previewWidth, asset.previewHeight, asset.previewBytes),
+    original: imageFileProfile(
+      asset.originalFormat,
+      asset.originalWidth,
+      asset.originalHeight,
+      asset.originalBytes,
+    ),
+    preview: imageFileProfile(
+      asset.previewFormat,
+      asset.previewWidth,
+      asset.previewHeight,
+      asset.previewBytes,
+    ),
   };
 }
 
@@ -1062,25 +1078,30 @@ export async function reconcileItemImage(
   }
 }
 
-// Delivery is authorized for the current pointer only. The proxy resolves the
-// asset server-side, validates a short-lived provider URL, bounds the download,
-// and verifies content type, exact size and SHA-256 before returning bytes.
-export async function readItemImage(
-  database: Database,
+export function requireImageKind(value: unknown): ImageKindValue {
+  if (typeof value !== "string") throw new RequestError(404, "Picture not found.");
+  const kind = value.toUpperCase();
+  if (!(IMAGE_KINDS as readonly string[]).includes(kind)) {
+    throw new RequestError(404, "Picture not found.");
+  }
+  return kind as ImageKindValue;
+}
+
+export function requireImageVariant(value: unknown): ImageVariant {
+  if (value === "original" || value === "preview") return value;
+  throw new RequestError(404, "Picture not found.");
+}
+
+// Reusable retrieval for one immutable asset variant. Provider calls happen
+// outside any database transaction, and bytes are released only after the
+// provider environment, format, content type, exact size and SHA-256 match the
+// stored asset metadata.
+export async function readVerifiedAssetImage(
   storage: ImageStorage,
-  session: VerifiedSessionInput,
-  orderId: string,
-  itemId: string,
+  asset: ImageAsset,
   kind: ImageKindValue,
   variant: ImageVariant,
 ): Promise<ItemImageBytes> {
-  const { item } = await requireUploadScope(database, session, orderId, itemId);
-  const pointer = await database.clothingItemImage.findUnique({
-    where: { clothingItemId_kind: { clothingItemId: item.id, kind } },
-    include: { asset: true },
-  });
-  if (!pointer) throw new RequestError(404, "Picture not found.");
-  const asset = pointer.asset;
   if (asset.providerEnvironment !== storage.provider.environment) {
     throw new RequestError(503, "A stored picture is not available with the current image storage configuration.");
   }
@@ -1116,4 +1137,25 @@ export async function readItemImage(
     contentType,
     filename: kind.toLowerCase() + "-" + variant + "." + extension,
   };
+}
+
+// Delivery is authorized for the current pointer only. The proxy resolves the
+// asset server-side, validates a short-lived provider URL, bounds the download,
+// and verifies content type, exact size and SHA-256 before returning bytes.
+export async function readItemImage(
+  database: Database,
+  storage: ImageStorage,
+  session: VerifiedSessionInput,
+  orderId: string,
+  itemId: string,
+  kind: ImageKindValue,
+  variant: ImageVariant,
+): Promise<ItemImageBytes> {
+  const { item } = await requireUploadScope(database, session, orderId, itemId);
+  const pointer = await database.clothingItemImage.findUnique({
+    where: { clothingItemId_kind: { clothingItemId: item.id, kind } },
+    include: { asset: true },
+  });
+  if (!pointer) throw new RequestError(404, "Picture not found.");
+  return readVerifiedAssetImage(storage, pointer.asset, kind, variant);
 }

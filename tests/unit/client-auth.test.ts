@@ -8413,6 +8413,8 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
       "client/layout.tsx",
       "client/login/page.tsx",
       "client/page.tsx",
+      "client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
+      "client/relationships/[relationshipId]/page.tsx",
       "client/terms/page.tsx",
     ],
   );
@@ -8424,6 +8426,9 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
     [
       "api/client/invitations/accept/route.ts",
       "api/client/invitations/challenge/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/images/[kind]/[variant]/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/route.ts",
       "api/client/relationships/route.ts",
       "api/client/returning-login/authenticate/route.ts",
       "api/client/returning-login/challenge/route.ts",
@@ -8443,6 +8448,9 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
       .map((file) => file.path)
       .sort(),
     [
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/images/[kind]/[variant]/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/route.ts",
       "api/client/relationships/route.ts",
       "api/customers/[id]/relationships/[relationshipId]/revoke/route.ts",
     ],
@@ -8489,6 +8497,29 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
       } else {
         assert.doesNotMatch(source, new RegExp(`export (async )?function ${method}\\(`));
       }
+    }
+  }
+  const expectedAgreementRoutes: Array<[string, string]> = [
+    [
+      "api/client/relationships/[relationshipId]/agreements/route.ts",
+      "clientAgreementsRequest",
+    ],
+    [
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/route.ts",
+      "clientAgreementRequest",
+    ],
+    [
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/images/[kind]/[variant]/route.ts",
+      "clientAgreementImageRequest",
+    ],
+  ];
+  for (const [path, handlerName] of expectedAgreementRoutes) {
+    const source = sourceOf(path);
+    assert.match(source, new RegExp(handlerName));
+    assert.match(source, /@\/modules\/agreement\/server/);
+    assert.match(source, /export async function GET\(/);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      assert.doesNotMatch(source, new RegExp(`export (async )?function ${method}\\(`));
     }
   }
   for (const file of files) {

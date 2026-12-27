@@ -22,6 +22,7 @@
     "db:migration:prepare:orders": "node scripts/prepare-order-migration.mjs",
     "db:migration:prepare:images": "node scripts/prepare-image-migration.mjs",
     "db:migration:prepare:client-access": "node scripts/prepare-client-access-migration.mjs",
+    "db:migration:prepare:agreements": "node scripts/prepare-agreement-migration.mjs",
     "db:migration:check": "node scripts/check-initial-migration.mjs",
     "db:migrate:dev": "prisma migrate deploy",
     "db:migrate:test": "node --import ./scripts/load-test-env.mjs scripts/migrate-test.ts",
@@ -42,7 +43,12 @@
     "test:client-auth-returning:db": "node --import ./scripts/load-test-env.mjs tests/integration/client-auth-returning.test.ts",
     "test:client-auth-acceptance:db": "node --import ./scripts/load-test-env.mjs tests/integration/client-auth-acceptance.test.ts",
     "test:client-auth-revocation-terms:db": "node --import ./scripts/load-test-env.mjs tests/integration/client-auth-revocation-terms.test.ts",
-    "test:client-auth-http:db": "node --import ./scripts/load-test-env.mjs tests/integration/client-auth-http.test.ts"
+    "test:client-auth-http:db": "node --import ./scripts/load-test-env.mjs tests/integration/client-auth-http.test.ts",
+    "test:agreement:db": "node --import ./scripts/load-test-env.mjs tests/integration/agreement-schema.test.ts",
+    "test:agreement-readiness:db": "node --import ./scripts/load-test-env.mjs tests/integration/agreement-readiness.test.ts",
+    "test:agreement-submission:db": "node --import ./scripts/load-test-env.mjs tests/integration/agreement-submission.test.ts",
+    "test:agreement-retrieval:db": "node --import ./scripts/load-test-env.mjs tests/integration/agreement-retrieval.test.ts",
+    "test:agreement-http:db": "node --import ./scripts/load-test-env.mjs tests/integration/agreement-http.test.ts"
   },
   "dependencies": {
     "@next/env": "16.4.6",

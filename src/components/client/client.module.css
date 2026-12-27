@@ -224,6 +224,26 @@
   margin: 0.25rem 0 0;
 }
 
+.relationshipItem p + p {
+  margin-top: 0.75rem;
+}
+
+.agreementList {
+  display: grid;
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+.agreementRecord {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.agreementRecord > p {
+  margin: 0;
+}
+
 .skip {
   position: absolute;
   transform: translateY(-200%);

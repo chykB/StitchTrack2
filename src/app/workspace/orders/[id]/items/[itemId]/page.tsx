@@ -14,8 +14,14 @@ import { formatNaira, formatOrderTimestamp } from "@/modules/order/format";
 import { MEASUREMENT_UNIT_LABELS } from "@/modules/measurement/validation";
 import { formatMeasurementDate } from "@/modules/measurement/format";
 import { itemImageState } from "@/modules/image/service";
+import {
+  getAgreementDraftReadiness,
+  listItemAgreementVersions,
+} from "@/modules/agreement/service";
 import { ClothingItemForm } from "@/components/order/clothing-item-form";
 import { ClothingItemImages } from "@/components/order/clothing-item-images";
+import { AgreementSubmission } from "@/components/order/agreement-submission";
+import { AgreementVersionDetails } from "@/components/agreement/agreement-version-details";
 import workspace from "@/components/business/workspace.module.css";
 import styles from "@/components/order/order.module.css";
 
@@ -41,6 +47,22 @@ export default async function ClothingItemDetails({
     if (error instanceof RequestError && error.status === 404) notFound();
     throw error;
   });
+  const readiness = await getAgreementDraftReadiness(database, session, profile.id, detail.id).catch(
+    (error: unknown) => {
+      if (error instanceof RequestError && error.status === 404) notFound();
+      throw error;
+    },
+  );
+  const agreementVersions = await listItemAgreementVersions(
+    database,
+    session,
+    profile.id,
+    detail.id,
+  ).catch((error: unknown) => {
+    if (error instanceof RequestError && error.status === 404) notFound();
+    throw error;
+  });
+  const hasSubmittedAgreement = agreementVersions.some((version) => version.state === "SUBMITTED");
 
   return (
     <>
@@ -121,11 +143,61 @@ export default async function ClothingItemDetails({
         <ClothingItemImages orderId={profile.id} itemId={detail.id} initialState={images} />
       </section>
 
+      <section className={workspace.card} aria-labelledby="agreement-submission-heading">
+        <h2 id="agreement-submission-heading">Agreement readiness and submission</h2>
+        <p>
+          Review the current draft terms and both pictures before submitting. A submitted agreement
+          version is immutable and kept separate from the editable draft.
+        </p>
+        <AgreementSubmission
+          orderId={profile.id}
+          itemId={detail.id}
+          readiness={readiness}
+          item={detail}
+          images={images.images}
+          timeZone={business.timezone}
+          hasSubmittedAgreement={hasSubmittedAgreement}
+        />
+      </section>
+
+      <section className={workspace.card} aria-labelledby="item-agreements-heading">
+        <h2 id="item-agreements-heading">Submitted agreement history</h2>
+        <p className={workspace.muted}>
+          Submitted agreement versions are immutable. Their terms, measurement snapshot and picture
+          references do not change when this draft is edited or its pictures are replaced.
+        </p>
+        {agreementVersions.length === 0 ? (
+          <p>No agreement version has been submitted for this clothing item yet.</p>
+        ) : (
+          agreementVersions.map((agreement) => (
+            <AgreementVersionDetails
+              key={agreement.id}
+              agreement={agreement}
+              timeZone={business.timezone}
+              headingLevel="h3"
+              imageBaseUrl={
+                "/api/orders/" +
+                encodeURIComponent(profile.id) +
+                "/items/" +
+                encodeURIComponent(detail.id) +
+                "/agreements/" +
+                encodeURIComponent(agreement.id) +
+                "/images"
+              }
+            />
+          ))
+        )}
+      </section>
+
       <section className={workspace.card} aria-labelledby="edit-item-heading">
         <h2 id="edit-item-heading">Edit draft clothing item</h2>
         <p>
           Save changes with the current revision. If another change happens first, reload before saving
           so nothing is overwritten.
+        </p>
+        <p className={workspace.muted}>
+          Draft edits never modify submitted agreement versions. After a draft or picture change,
+          review the refreshed agreement submission section before submitting.
         </p>
         <ClothingItemForm
           orderId={profile.id}

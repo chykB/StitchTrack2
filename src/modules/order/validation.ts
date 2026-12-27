@@ -16,7 +16,9 @@ const withoutUnsupportedControls = (value: string) =>
 
 const identifier = z.string().regex(IDENTIFIER, "Check the selected record.");
 
-const description = z
+// Shared with agreement readiness so stored draft values are judged by exactly
+// the same limits and character rules used when the draft was created or edited.
+export const clothingItemDescriptionSchema = z
   .string()
   .trim()
   .min(1)
@@ -25,46 +27,57 @@ const description = z
 
 // Values arrive as strings so exact decimals never pass through a binary float.
 // Leading zeroes are accepted but the value must be positive and finite.
-const price = z
+export const clothingItemPriceSchema = z
   .string()
   .trim()
   .regex(/^(?!0+(?:\.0{1,2})?$)\d{1,10}(?:\.\d{1,2})?$/, "Enter a positive naira amount with up to two decimal places.");
 
-const calendarDate = z
+export const clothingItemDeliveryDateSchema = z
   .string()
   .trim()
   .refine(isCalendarDate, "Enter a real calendar date.");
 
+export const clothingItemRevisionSchema = z.number().int().min(0).max(2147483647);
+
+const trimmedOptionalText = (max: number) =>
+  z.string().trim().min(1).max(max).refine(withoutUnsupportedControls, "Remove unsupported characters.");
+
+// Shared with agreement submission so stored draft notes are checked by exactly
+// the same limits and character rules used when the draft was edited.
+export const clothingItemNotesSchema = trimmedOptionalText(ORDER_NOTES_MAX).nullable();
+export const clothingItemFabricNotesSchema = trimmedOptionalText(ORDER_FABRIC_NOTES_MAX).nullable();
+export const clothingItemStyleNotesSchema = trimmedOptionalText(ORDER_STYLE_NOTES_MAX).nullable();
+
 const createOptionalText = (max: number) =>
   z.preprocess(
     (value) => value === undefined || (typeof value === "string" && value.trim() === "") ? null : value,
-    z.string().trim().min(1).max(max).refine(withoutUnsupportedControls, "Remove unsupported characters.").nullable(),
+    trimmedOptionalText(max).nullable(),
   );
 
 const updateOptionalText = (max: number) =>
   z.preprocess(
     (value) => value === undefined ? undefined : value === null || (typeof value === "string" && value.trim() === "") ? null : value,
-    z.string().trim().min(1).max(max).refine(withoutUnsupportedControls, "Remove unsupported characters.").nullable().optional(),
+    trimmedOptionalText(max).nullable().optional(),
   );
 
 const createOptionalPrice = z.preprocess(
   (value) => value === undefined || (typeof value === "string" && value.trim() === "") ? null : value,
-  price.nullable(),
+  clothingItemPriceSchema.nullable(),
 );
 
 const updateOptionalPrice = z.preprocess(
   (value) => value === undefined ? undefined : value === null || (typeof value === "string" && value.trim() === "") ? null : value,
-  price.nullable().optional(),
+  clothingItemPriceSchema.nullable().optional(),
 );
 
 const createOptionalCalendarDate = z.preprocess(
   (value) => value === undefined || (typeof value === "string" && value.trim() === "") ? null : value,
-  calendarDate.nullable(),
+  clothingItemDeliveryDateSchema.nullable(),
 );
 
 const updateOptionalCalendarDate = z.preprocess(
   (value) => value === undefined ? undefined : value === null || (typeof value === "string" && value.trim() === "") ? null : value,
-  calendarDate.nullable().optional(),
+  clothingItemDeliveryDateSchema.nullable().optional(),
 );
 
 const createOptionalIdentifier = z.preprocess(
@@ -78,7 +91,7 @@ const updateOptionalIdentifier = z.preprocess(
 );
 
 const itemCreateFields = {
-  description,
+  description: clothingItemDescriptionSchema,
   notes: createOptionalText(ORDER_NOTES_MAX),
   price: createOptionalPrice,
   deliveryDate: createOptionalCalendarDate,
@@ -93,14 +106,14 @@ export const orderCreateSchema = z.object({
 }).strict();
 
 const itemUpdateFields = {
-  description: description.optional(),
+  description: clothingItemDescriptionSchema.optional(),
   notes: updateOptionalText(ORDER_NOTES_MAX),
   fabricNotes: updateOptionalText(ORDER_FABRIC_NOTES_MAX),
   styleNotes: updateOptionalText(ORDER_STYLE_NOTES_MAX),
   price: updateOptionalPrice,
   deliveryDate: updateOptionalCalendarDate,
   measurementVersionId: updateOptionalIdentifier,
-  revision: z.number().int().min(0).max(2147483647),
+  revision: clothingItemRevisionSchema,
 };
 
 export const orderItemUpdateSchema = z.object(itemUpdateFields).strict().superRefine((value, context) => {

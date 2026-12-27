@@ -935,17 +935,28 @@ export function ClientRelationships({
                   Business relationship authorized{" "}
                   {formatDate(relationship.authorizedAt)}
                 </p>
+                <p>
+                  <Link
+                    className={styles.button}
+                    href={
+                      "/client/relationships/" +
+                      encodeURIComponent(relationship.relationshipId)
+                    }
+                  >
+                    Open submitted agreements for {relationship.businessName}
+                  </Link>
+                </p>
               </li>
             ))}
           </ul>
         )}
       </section>
       <section className={styles.card} aria-labelledby="client-coming-heading">
-        <h2 id="client-coming-heading">More client features are coming</h2>
+        <h2 id="client-coming-heading">Submitted agreements and upcoming features</h2>
         <p>
-          Orders, agreements, measurements, images, payments and messaging are
-          not available in the client portal yet. This page shows only your
-          independently authorized customer relationships.
+          Open an authorized relationship to review its submitted agreement versions, historical
+          measurements and fabric and style pictures. Editable drafts, change requests, payments
+          and messaging are not available in the client portal yet.
         </p>
       </section>
       <p className={styles.muted}>Client terms version {termsVersion} accepted.</p>

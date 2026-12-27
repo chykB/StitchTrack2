@@ -18,6 +18,9 @@ const clientFiles = [
   "src/app/client/login/page.tsx",
   "src/app/client/invite/page.tsx",
   "src/app/client/terms/page.tsx",
+  "src/components/client/agreements.tsx",
+  "src/app/client/relationships/[relationshipId]/page.tsx",
+  "src/app/client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
   "src/components/customer/customer-invitations.tsx",
 ];
 
@@ -233,4 +236,49 @@ test("the canonical demonstration Terms document is rendered from server data", 
   );
   assert.match(views, /termsVersion: terms\.version/);
   assert.match(views, /termsAccepted: true/);
+});
+
+test("client agreement views stay relationship-scoped, immutable and free of internal metadata", () => {
+  const views = source("src/components/client/views.tsx");
+  const agreements = source("src/components/client/agreements.tsx");
+  const relationshipPage = source(
+    "src/app/client/relationships/[relationshipId]/page.tsx",
+  );
+  const detailPage = source(
+    "src/app/client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
+  );
+
+  assert.match(
+    views,
+    /"\/client\/relationships\/" \+\s*encodeURIComponent\(relationship\.relationshipId\)/,
+  );
+  assert.match(relationshipPage, /loadClientPortal\(database, session\)/);
+  assert.match(relationshipPage, /listClientRelationshipAgreementVersions/);
+  assert.match(relationshipPage, /<ClientTermsGate terms=\{state\.terms\} \/>/);
+  assert.match(relationshipPage, /<ClientAgreementUnavailable \/>/);
+  assert.match(detailPage, /loadClientPortal\(database, session\)/);
+  assert.match(detailPage, /getClientRelationshipAgreementVersion/);
+  assert.match(detailPage, /<ClientTermsGate terms=\{state\.terms\} \/>/);
+  assert.match(detailPage, /<ClientAgreementUnavailable \/>/);
+  assert.match(agreements, /<AgreementVersionDetails/);
+  assert.match(
+    agreements,
+    /\/api\/client\/relationships\/[\s\S]*\/images/,
+  );
+  for (const forbidden of [
+    "idempotencyKey",
+    "requestFingerprint",
+    "sourceRevision",
+    "providerEnvironment",
+    "providerPublicId",
+    "providerAssetId",
+    "draft",
+  ]) {
+    if (forbidden === "draft") {
+      // Draft wording is allowed only in a negative privacy explanation.
+      assert.doesNotMatch(agreements, /agreement\.(draft|sourceRevision)/);
+    } else {
+      assert.doesNotMatch(agreements, new RegExp(forbidden));
+    }
+  }
 });

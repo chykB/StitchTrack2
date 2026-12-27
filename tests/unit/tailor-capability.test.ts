@@ -32,6 +32,12 @@ import {
   handleInvitationRequest,
 } from "../../src/modules/invitation/handler.ts";
 import { handleRelationshipRevokeRequest } from "../../src/modules/client-auth/revocation-handler.ts";
+import {
+  handleItemAgreementImageRequest,
+  handleItemAgreementReadinessRequest,
+  handleItemAgreementRequest,
+  handleItemAgreementsRequest,
+} from "../../src/modules/agreement/handler.ts";
 
 const ORIGIN = "http://localhost:3000";
 const identity = (capability?: SessionCapability): VerifiedSessionInput => ({
@@ -81,6 +87,11 @@ const surfaces: Array<[string, (dependencies: Dependencies) => Promise<Response>
   ["invitation reissue", (d) => handleInvitationReissueRequest(request("POST"), d, "customer-1")],
   ["invitation cancel", (d) => handleInvitationCancelRequest(request("POST"), d, "customer-1", "invitation-1")],
   ["relationship revocation", (d) => handleRelationshipRevokeRequest(request("POST"), d, "customer-1", "relationship-1")],
+  ["agreement readiness", (d) => handleItemAgreementReadinessRequest(request("GET"), d, "order-1", "item-1")],
+  ["agreement collection", (d) => handleItemAgreementsRequest(request("GET"), d, "order-1", "item-1")],
+  ["agreement submission", (d) => handleItemAgreementsRequest(request("POST"), d, "order-1", "item-1")],
+  ["agreement detail", (d) => handleItemAgreementRequest(request("GET"), d, "order-1", "item-1", "agreement-1")],
+  ["agreement historical image", (d) => handleItemAgreementImageRequest(request("GET"), d, "order-1", "item-1", "agreement-1", "fabric", "original")],
 ];
 
 test("NONE and CLIENT sessions are denied on every tailor API surface before data access", async () => {

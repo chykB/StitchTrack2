@@ -133,6 +133,7 @@ model MeasurementVersion {
   customer      Customer           @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
   entries       MeasurementEntry[]
   clothingItems ClothingItem[]
+  agreementVersions AgreementVersion[]
 
   @@unique([customerId, version])
   @@unique([id, customerId])
@@ -149,11 +150,13 @@ model Order {
   items           ClothingItem[]
   imageAssets     ImageAsset[]
   imageOperations ImageUploadOperation[]
+  agreementVersions AgreementVersion[]
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @default(now()) @updatedAt
 
   @@unique([id, customerId])
   @@unique([id, businessId])
+  @@unique([id, customerId, businessId])
   @@index([businessId, createdAt])
   @@index([customerId, createdAt])
 }
@@ -177,6 +180,7 @@ model ClothingItem {
   measurementVersion   MeasurementVersion?    @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
   imageAssets          ImageAsset[]
   imageOperations      ImageUploadOperation[]
+  agreementVersions    AgreementVersion[]
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @default(now()) @updatedAt
 
@@ -260,6 +264,7 @@ model ImageAsset {
   currentFor               ClothingItemImage[]
   expectedOperations       ImageUploadOperation[] @relation("UploadExpectedAsset")
   resultOperations         ImageUploadOperation[] @relation("UploadResultAsset")
+  agreementVersionImages   AgreementVersionImage[]
   createdAt                DateTime               @default(now())
 
   @@unique([id, clothingItemId, orderId, businessId, kind])
@@ -522,4 +527,76 @@ model ClientTermsAcceptance {
 
   @@unique([userId, termsVersion])
   @@index([userId, acceptedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Agreements (Task 11)
+//
+// ClothingItem remains the editable draft. Submitted agreement versions are
+// immutable snapshots of the draft terms and reference exact immutable
+// MeasurementVersion and ImageAsset rows. Decisions and effective-version
+// selection are introduced by Task 12; Task 11 only records SUBMITTED versions.
+// ---------------------------------------------------------------------------
+
+enum AgreementVersionState {
+  SUBMITTED
+}
+
+// A submitted agreement version for one clothing item. Draft values remain on
+// ClothingItem; this row preserves the exact terms presented for review even if
+// the draft, measurements or current image pointers change later. Application
+// code exposes no update or delete path for submitted terms. Restrictive foreign
+// keys stop cascading deletion, but database roles can still issue direct SQL.
+model AgreementVersion {
+  id                   String                 @id @default(cuid())
+  businessId           String
+  customerId           String
+  orderId              String
+  clothingItemId       String
+  version              Int
+  state                AgreementVersionState @default(SUBMITTED)
+  description          String
+  notes                String?
+  fabricNotes          String?
+  styleNotes           String?
+  price                Decimal                @db.Decimal(12, 2)
+  deliveryDate         DateTime               @db.Date
+  measurementVersionId String
+  sourceRevision       Int
+  idempotencyKey       String
+  requestFingerprint   String
+  submittedAt          DateTime               @default(now())
+  order                Order                  @relation(fields: [orderId, customerId, businessId], references: [id, customerId, businessId], onDelete: Restrict, onUpdate: Restrict)
+  clothingItem         ClothingItem           @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
+  measurementVersion   MeasurementVersion     @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
+  images               AgreementVersionImage[]
+
+  @@unique([clothingItemId, version])
+  @@unique([clothingItemId, idempotencyKey])
+  @@unique([id, clothingItemId, orderId, businessId])
+  @@index([orderId, customerId])
+  @@index([businessId, customerId, submittedAt])
+  @@index([measurementVersionId, customerId])
+}
+
+// Exact immutable image asset references for one submitted agreement version.
+// The composite foreign keys prove both that the version and asset agree on
+// business, order and clothing item and that the asset kind matches the row.
+// Task 11 services must create both FABRIC and STYLE rows atomically with the
+// version; uniqueness prevents a duplicate kind for one version.
+model AgreementVersionImage {
+  id                 String           @id @default(cuid())
+  agreementVersionId String
+  businessId         String
+  orderId            String
+  clothingItemId     String
+  kind               ImageKind
+  assetId            String
+  agreementVersion   AgreementVersion @relation(fields: [agreementVersionId, clothingItemId, orderId, businessId], references: [id, clothingItemId, orderId, businessId], onDelete: Restrict, onUpdate: Restrict)
+  asset              ImageAsset       @relation(fields: [assetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict, onUpdate: Restrict)
+  createdAt          DateTime         @default(now())
+
+  @@unique([agreementVersionId, kind])
+  @@index([assetId])
+  @@index([businessId, orderId, clothingItemId])
 }

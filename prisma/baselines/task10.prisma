@@ -1,0 +1,525 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Better Auth core identity models.
+model User {
+  id              String     @id
+  name            String
+  email           String     @unique
+  emailVerified   Boolean    @default(false)
+  termsVersion    String?
+  termsAcceptedAt DateTime?
+  image           String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @default(now()) @updatedAt
+  sessions               Session[]
+  accounts               Account[]
+  businesses             Business[]
+  tailorEnrollment       TailorEnrollment?
+  verifiedEmails         VerifiedEmail[]
+  acceptedInvitations    ClientInvitation[]      @relation("AcceptedInvitations")
+  clientRelationships    ClientRelationship[]
+  clientTermsAcceptances ClientTermsAcceptance[]
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Capability belongs to one session, not to the identity. Better Auth-created
+  // sessions start with NONE; only a completed tailor or client authorization
+  // sets TAILOR or CLIENT for that session.
+  capability SessionCapability @default(NONE)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([identifier])
+}
+
+model Business {
+  id              String                 @id @default(cuid())
+  name            String
+  contactEmail    String
+  phone           String?
+  timezone        String                 @default("Africa/Lagos")
+  logoUrl         String?
+  ownerId         String                 @unique
+  owner           User                   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  customers       Customer[]
+  imageAssets     ImageAsset[]
+  imageOperations ImageUploadOperation[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
+}
+
+// Customer records belong to exactly one business. Names and contact details are
+// deliberately non-unique; matching values must never merge or authorize access.
+model Customer {
+  id                  String               @id @default(cuid())
+  businessId          String
+  business            Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  fullName            String
+  email               String?
+  phone               String?
+  notes               String?
+  measurementVersions MeasurementVersion[]
+  orders              Order[]
+  invitations         ClientInvitation[]
+  relationships       ClientRelationship[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @default(now()) @updatedAt
+
+  @@unique([id, businessId])
+  @@index([businessId])
+  @@index([businessId, fullName])
+}
+
+// Each measurement-taking event is one immutable version. The composite foreign
+// key makes the customer and business pairing consistent at the database level.
+// Application code exposes no update or deletion. Restrictive foreign keys stop
+// cascading deletion, but they do not block every direct SQL UPDATE or DELETE by
+// a database role; immutability is enforced in application code, not by triggers.
+model MeasurementVersion {
+  id            String             @id @default(cuid())
+  businessId    String
+  customerId    String
+  version       Int
+  unit          MeasurementUnit
+  note          String?
+  recordedAt    DateTime           @default(now())
+  customer      Customer           @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  entries       MeasurementEntry[]
+  clothingItems ClothingItem[]
+
+  @@unique([customerId, version])
+  @@unique([id, customerId])
+}
+
+// Orders belong to one customer and business through the composite customer
+// key. Draft clothing-item values are mutable until a future agreement version
+// snapshots them; approved terms are never stored on this model.
+model Order {
+  id              String                 @id @default(cuid())
+  businessId      String
+  customerId      String
+  customer        Customer               @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  items           ClothingItem[]
+  imageAssets     ImageAsset[]
+  imageOperations ImageUploadOperation[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @default(now()) @updatedAt
+
+  @@unique([id, customerId])
+  @@unique([id, businessId])
+  @@index([businessId, createdAt])
+  @@index([customerId, createdAt])
+}
+
+// The item's customer key is derived from its order and is used to enforce that
+// a selected measurement version belongs to the same customer. Revision is the
+// optimistic-concurrency token for draft edits.
+model ClothingItem {
+  id                   String                 @id @default(cuid())
+  orderId              String
+  customerId           String
+  description          String
+  notes                String?
+  fabricNotes          String?
+  styleNotes           String?
+  price                Decimal?               @db.Decimal(12, 2)
+  deliveryDate         DateTime?              @db.Date
+  measurementVersionId String?
+  revision             Int                    @default(0)
+  order                Order                  @relation(fields: [orderId, customerId], references: [id, customerId], onDelete: Restrict)
+  measurementVersion   MeasurementVersion?    @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
+  imageAssets          ImageAsset[]
+  imageOperations      ImageUploadOperation[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @default(now()) @updatedAt
+
+  @@unique([id, orderId])
+  @@index([orderId])
+  @@index([measurementVersionId, customerId])
+}
+
+model MeasurementEntry {
+  id        String             @id @default(cuid())
+  versionId String
+  name      String
+  value     Decimal            @db.Decimal(6, 2)
+  position  Int
+  version   MeasurementVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, name])
+}
+
+enum MeasurementUnit {
+  CENTIMETRES
+  INCHES
+}
+
+// Better Auth database-backed IP limits and hashed per-email counters.
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+enum ImageKind {
+  FABRIC
+  STYLE
+}
+
+enum ImageUploadState {
+  PENDING
+  UPLOADING
+  RECONCILING
+  UPLOADED
+  ATTACHED
+  SUPERSEDED
+  UNCERTAIN
+  FAILED
+}
+
+// Confirmed image assets are immutable. One logical asset contains a normalized
+// original and a WebP preview stored under independent authenticated provider
+// identities. The composite key binds the asset to one business, order, item and
+// kind. Application code exposes no update or deletion path: restrictive foreign
+// keys stop cascades, but a database role can still issue direct SQL. Task 11
+// agreements must snapshot immutable ImageAsset IDs rather than current pointers.
+model ImageAsset {
+  id                       String                 @id @default(cuid())
+  businessId               String
+  orderId                  String
+  clothingItemId           String
+  kind                     ImageKind
+  providerEnvironment      String
+  originalProviderPublicId String
+  originalProviderAssetId  String?
+  originalProviderVersion  Int
+  originalFormat           String
+  originalWidth            Int
+  originalHeight           Int
+  originalBytes            Int
+  originalSha256           String
+  previewProviderPublicId  String
+  previewProviderAssetId   String?
+  previewProviderVersion   Int
+  previewFormat            String
+  previewWidth             Int
+  previewHeight            Int
+  previewBytes             Int
+  previewSha256            String
+  business                 Business               @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order                    Order                  @relation(fields: [orderId, businessId], references: [id, businessId], onDelete: Restrict)
+  clothingItem             ClothingItem           @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict)
+  currentFor               ClothingItemImage[]
+  expectedOperations       ImageUploadOperation[] @relation("UploadExpectedAsset")
+  resultOperations         ImageUploadOperation[] @relation("UploadResultAsset")
+  createdAt                DateTime               @default(now())
+
+  @@unique([id, clothingItemId, orderId, businessId, kind])
+  @@unique([providerEnvironment, originalProviderPublicId])
+  @@unique([providerEnvironment, previewProviderPublicId])
+  @@unique([providerEnvironment, originalProviderAssetId])
+  @@unique([providerEnvironment, previewProviderAssetId])
+  @@index([businessId, orderId, clothingItemId, kind])
+}
+
+// One row per current item picture. Absence means no picture exists; there is no
+// nullable current pointer. The composite foreign key proves that the referenced
+// asset belongs to the same business, order, item and kind.
+model ClothingItemImage {
+  id             String     @id @default(cuid())
+  businessId     String
+  orderId        String
+  clothingItemId String
+  kind           ImageKind
+  assetId        String
+  asset          ImageAsset @relation(fields: [assetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @default(now()) @updatedAt
+
+  @@unique([clothingItemId, kind])
+  @@index([assetId])
+  @@index([businessId, orderId])
+}
+
+// Durable upload and recovery state. Provider calls never run inside a database
+// transaction. Active states hold a bounded lease; terminal states never change.
+// ATTACHED records that this operation once attached its asset, even if a later
+// replacement changes the current pointer. SUPERSEDED assets are retained.
+model ImageUploadOperation {
+  id                       String           @id
+  businessId               String
+  orderId                  String
+  clothingItemId           String
+  kind                     ImageKind
+  providerEnvironment      String
+  idempotencyKey           String
+  fingerprint              String
+  expectedAssetId          String?
+  state                    ImageUploadState @default(PENDING)
+  attemptCount             Int              @default(0)
+  leaseOwner               String?
+  leaseExpiresAt           DateTime?
+  nextCheckAt              DateTime?
+  rawSha256                String
+  originalProviderPublicId String
+  previewProviderPublicId  String
+  originalProviderAssetId  String?
+  originalProviderVersion  Int?
+  previewProviderAssetId   String?
+  previewProviderVersion   Int?
+  originalFormat           String
+  originalWidth            Int
+  originalHeight           Int
+  originalBytes            Int
+  originalSha256           String
+  previewFormat            String
+  previewWidth             Int
+  previewHeight            Int
+  previewBytes             Int
+  previewSha256            String
+  resultAssetId            String?          @unique
+  failureCode              String?
+  attachedAt               DateTime?
+  supersededAt             DateTime?
+  business                 Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order                    Order            @relation(fields: [orderId, businessId], references: [id, businessId], onDelete: Restrict)
+  clothingItem             ClothingItem     @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict)
+  expectedAsset            ImageAsset?      @relation("UploadExpectedAsset", fields: [expectedAssetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  resultAsset              ImageAsset?      @relation("UploadResultAsset", fields: [resultAssetId, clothingItemId, orderId, businessId, kind], references: [id, clothingItemId, orderId, businessId, kind], onDelete: Restrict)
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @default(now()) @updatedAt
+
+  @@unique([businessId, providerEnvironment, idempotencyKey])
+  @@unique([providerEnvironment, originalProviderPublicId])
+  @@unique([providerEnvironment, previewProviderPublicId])
+  @@index([clothingItemId, kind, state])
+  @@index([state, nextCheckAt])
+  @@index([leaseExpiresAt])
+  @@index([businessId, orderId])
+}
+
+// ---------------------------------------------------------------------------
+// Client access (Task 10)
+//
+// One User remains the only identity model. Being a tailor and being a client
+// are independent pieces of evidence; there is no mutually exclusive account
+// kind. The additive migration also appends the partial unique indexes, the
+// lifecycle/hash CHECK constraints, the tailor-enrollment backfill and the
+// existing-session invalidation that Prisma cannot express in this schema.
+// ---------------------------------------------------------------------------
+
+// NONE is the default for every Better Auth-created session. TAILOR and CLIENT
+// are written only after the matching authorization succeeds.
+enum SessionCapability {
+  NONE
+  TAILOR
+  CLIENT
+}
+
+// Explicit proof that an identity completed tailor enrollment. Business
+// ownership alone is never enrollment evidence.
+model TailorEnrollment {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  enrolledAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+}
+
+// Immutable snapshot of an email address whose control one identity proved.
+// Invitations, returning-login challenges and relationships reference the
+// snapshot instead of the mutable User.email value. Rows are never updated or
+// deleted. Email values follow the existing lowercase authentication
+// normalization.
+model VerifiedEmail {
+  id            String               @id @default(cuid())
+  userId        String
+  email            String
+  verifiedAt       DateTime             @default(now())
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitations      ClientInvitation[]
+  challenges       ClientChallenge[]
+  relationships    ClientRelationship[]
+
+  @@unique([id, userId, email])
+  @@unique([userId, email])
+  @@index([email])
+}
+
+enum InvitationState {
+  PENDING
+  ACCEPTED
+  CANCELLED
+}
+
+enum InvitationDeliveryState {
+  PENDING
+  SENT
+  FAILED
+  UNCERTAIN
+}
+
+// One invitation authorizes one customer in one business. The composite
+// customer key fixes the business. Accepted, cancelled and delivery outcomes
+// are retained as history; invitation rows are never deleted.
+model ClientInvitation {
+  id                  String                  @id @default(cuid())
+  businessId          String
+  customerId          String
+  email               String
+  tokenHash           String                  @unique
+  state               InvitationState         @default(PENDING)
+  deliveryState       InvitationDeliveryState @default(PENDING)
+  expiresAt           DateTime
+  deliveryAttemptedAt DateTime?
+  smtpAcceptedAt      DateTime?
+  acceptedAt          DateTime?
+  acceptedByUserId    String?
+  acceptedEmailId     String?
+  cancelledAt         DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @default(now()) @updatedAt
+  customer            Customer                @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: Restrict)
+  acceptedByUser      User?                   @relation("AcceptedInvitations", fields: [acceptedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  acceptedEmail       VerifiedEmail?          @relation(fields: [acceptedEmailId, acceptedByUserId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+  relationships       ClientRelationship[]
+  challenges          ClientChallenge[]
+
+  @@unique([id, email])
+  @@unique([id, businessId, customerId, email, acceptedByUserId])
+  @@index([businessId, customerId])
+  @@index([state, expiresAt])
+  @@index([acceptedEmailId])
+}
+
+// One purpose-bound, single-use OTP challenge. Only an HMAC is stored. The
+// composite foreign key binds an invitation challenge to that invitation and
+// its email, and a returning-login challenge to the immutable VerifiedEmail
+// snapshot for that identity and email. VerifiedEmail is historical evidence
+// only; future authentication must independently verify the identity's current
+// verified email and active relationships.
+enum ClientChallengePurpose {
+  INVITATION
+  RETURNING_LOGIN
+}
+
+enum ClientChallengeState {
+  PENDING
+  CONSUMED
+  SUPERSEDED
+}
+
+model ClientChallenge {
+  id              String                 @id @default(cuid())
+  purpose         ClientChallengePurpose
+  state           ClientChallengeState   @default(PENDING)
+  invitationId    String?
+  userId          String?
+  verifiedEmailId String?
+  email           String
+  codeHash        String
+  attempts        Int                    @default(0)
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  supersededAt    DateTime?
+  createdAt       DateTime               @default(now())
+  invitation      ClientInvitation?      @relation(fields: [invitationId, email], references: [id, email], onDelete: Restrict, onUpdate: Restrict)
+  verifiedEmail   VerifiedEmail?         @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([state, expiresAt])
+  @@index([userId])
+  @@index([invitationId])
+  @@index([verifiedEmailId])
+}
+
+enum ClientRelationshipState {
+  ACTIVE
+  REVOKED
+}
+
+// One separately authorized client-to-customer relationship. Each invitation
+// authorizes at most one relationship. Revoked rows stay as evidence, so a new
+// invitation creates a new row; an identity may hold many such relationships,
+// including several within one business.
+model ClientRelationship {
+  id              String                  @id @default(cuid())
+  businessId      String
+  customerId      String
+  userId          String
+  invitationId    String                  @unique
+  verifiedEmailId String
+  email           String
+  state           ClientRelationshipState @default(ACTIVE)
+  authorizedAt    DateTime                @default(now())
+  revokedAt       DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @default(now()) @updatedAt
+  customer        Customer                @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: Restrict)
+  user            User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitation      ClientInvitation        @relation(fields: [invitationId, businessId, customerId, email, userId], references: [id, businessId, customerId, email, acceptedByUserId], onDelete: Restrict, onUpdate: Restrict)
+  verifiedEmail   VerifiedEmail           @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, state])
+  @@index([businessId, state])
+  @@index([verifiedEmailId])
+}
+
+// Immutable record of the client Terms version an identity accepted. Historical
+// acceptances are never overwritten or deleted.
+model ClientTermsAcceptance {
+  id           String   @id @default(cuid())
+  userId       String
+  termsVersion String
+  acceptedAt   DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([userId, termsVersion])
+  @@index([userId, acceptedAt])
+}

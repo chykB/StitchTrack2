@@ -230,6 +230,76 @@
   opacity: .6;
 }
 
+.agreementSubmission {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1rem;
+}
+
+.agreementSubmission h3 {
+  margin: 0 0 .5rem;
+  font-size: 1.1rem;
+}
+
+.agreementSubmission h4 {
+  margin: 1rem 0 .5rem;
+  font-size: 1rem;
+}
+
+.agreementSubmission section {
+  min-width: 0;
+}
+
+.requirementList {
+  display: grid;
+  gap: .45rem;
+  margin: .75rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.requirementItem {
+  padding: .65rem .85rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: .6rem;
+  background: var(--stitchtrack-color-surface);
+  min-width: 0;
+}
+
+.requirementName {
+  font-weight: 600;
+}
+
+.requirementReady {
+  color: var(--stitchtrack-color-primary);
+  font-weight: 600;
+}
+
+.requirementMissing {
+  color: var(--stitchtrack-color-error);
+  font-weight: 600;
+}
+
+.confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  font-size: .95rem;
+}
+
+.confirmation input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: .15rem;
+  accent-color: var(--stitchtrack-color-primary);
+}
+
+.confirmation input:focus-visible {
+  outline: 3px solid var(--stitchtrack-color-primary);
+  outline-offset: 3px;
+}
+
 @media (max-width: 640px) {
   .itemFields {
     grid-template-columns: 1fr;

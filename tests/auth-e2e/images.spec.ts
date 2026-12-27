@@ -57,8 +57,17 @@ async function registerAndCreateBusiness(page: Page, db: ApprovedAuthDatabase, e
   await expect(page).toHaveURL(/\/workspace$/);
 }
 
+function imagesSection(page: Page) {
+  return page.getByRole("region", {
+    name: "Fabric and style pictures",
+    exact: true,
+  });
+}
+
 function panel(page: Page, label: "Fabric" | "Style") {
-  return page.getByRole("heading", { name: label + " picture", exact: true }).locator("..");
+  return imagesSection(page)
+    .getByRole("heading", { name: label + " picture", exact: true })
+    .locator("..");
 }
 
 async function nativeSubmit(page: Page, form: import("@playwright/test").Locator) {
@@ -119,9 +128,10 @@ test("fabric and style pictures stay private and revisions retain earlier assets
 
     await page.goto("/workspace/orders/" + orderId + "/items/" + itemId);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Clothing item details");
-    await expect(page.getByRole("heading", { name: "Fabric picture", exact: true })).toBeVisible();
-    await expect(page.getByText("No fabric picture yet.")).toBeVisible();
-    await expect(page.getByText("No style picture yet.")).toBeVisible();
+    const imageManagement = imagesSection(page);
+    await expect(imageManagement.getByRole("heading", { name: "Fabric picture", exact: true })).toBeVisible();
+    await expect(imageManagement.getByText("No fabric picture yet.")).toBeVisible();
+    await expect(imageManagement.getByText("No style picture yet.")).toBeVisible();
 
     // Upload a fabric picture through the real application and proxy.
     const fabricPanel = panel(page, "Fabric");
@@ -131,7 +141,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
       buffer: redJpeg,
     });
     await fabricPanel.getByRole("button", { name: "Upload picture", exact: true }).click();
-    await expect(page.getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(imageManagement.getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
     const fabricImage = fabricPanel.getByRole("img", { name: "Fabric picture for this clothing item" });
     await expect(fabricImage).toBeVisible();
     const previewSource = await fabricImage.getAttribute("src");
@@ -179,7 +189,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
 
     // Replace the fabric picture; the previous immutable asset is retained.
     await page.reload();
-    await expect(page.getByText("No fabric picture yet.")).toHaveCount(0);
+    await expect(imageManagement.getByText("No fabric picture yet.")).toHaveCount(0);
     const reloadedFabric = panel(page, "Fabric");
     await reloadedFabric.getByLabel("Replace fabric picture").setInputFiles({
       name: "fabric-replacement.jpg",
@@ -187,7 +197,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
       buffer: blueJpeg,
     });
     await reloadedFabric.getByRole("button", { name: "Replace picture", exact: true }).click();
-    await expect(page.getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(imageManagement.getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
     const replacementPointer = await db.clothingItemImage.findUniqueOrThrow({
       where: { clothingItemId_kind: { clothingItemId: itemId, kind: "FABRIC" } },
     });
@@ -204,7 +214,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
       buffer: greenPng,
     });
     await stylePanel.getByRole("button", { name: "Upload picture", exact: true }).click();
-    await expect(page.getByText("Style picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(imageManagement.getByText("Style picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(stylePanel.getByRole("img", { name: "Style picture for this clothing item" })).toBeVisible();
     expect(await db.clothingItemImage.count({ where: { clothingItemId: itemId, kind: "STYLE" } })).toBe(1);
     expect(await db.clothingItemImage.count({ where: { clothingItemId: itemId, kind: "FABRIC" } })).toBe(1);
@@ -240,8 +250,8 @@ test("fabric and style pictures stay private and revisions retain earlier assets
       },
     });
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Recent failed picture uploads", exact: true })).toBeVisible();
-    await expect(page.getByText(/Fabric picture failed\. Choose the file again to retry with a new upload key/)).toBeVisible();
+    await expect(imageManagement.getByRole("heading", { name: "Recent failed picture uploads", exact: true })).toBeVisible();
+    await expect(imageManagement.getByText(/Fabric picture failed\. Choose the file again to retry with a new upload key/)).toBeVisible();
 
     // Pre-hydration and blocked JavaScript leave the upload form inert, and a
     // native form submission cannot reach the image API or create an asset.
@@ -280,7 +290,7 @@ test("fabric and style pictures stay private and revisions retain earlier assets
     const assetCountAfterNativePost = await db.imageAsset.count({ where: { clothingItemId: itemId } });
     await page.unroute("**/_next/static/**/*.js");
     await page.goto(itemUrl);
-    await expect(page.getByRole("heading", { name: "Fabric picture", exact: true })).toBeVisible();
+    await expect(imagesSection(page).getByRole("heading", { name: "Fabric picture", exact: true })).toBeVisible();
     expect(await db.imageAsset.count({ where: { clothingItemId: itemId } })).toBe(assetCountAfterNativePost);
 
     // Fabric and style notes are editable on a persisted item and can be cleared.
@@ -412,7 +422,7 @@ test("the complete M2 journey creates a customer, measurement, multi-item order 
       buffer: redJpeg,
     });
     await fabricPanel.getByRole("button", { name: "Upload picture", exact: true }).click();
-    await expect(page.getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(imagesSection(page).getByText("Fabric picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     const stylePanel = panel(page, "Style");
     await stylePanel.getByLabel("Choose style picture").setInputFiles({
@@ -421,7 +431,7 @@ test("the complete M2 journey creates a customer, measurement, multi-item order 
       buffer: greenPng,
     });
     await stylePanel.getByRole("button", { name: "Upload picture", exact: true }).click();
-    await expect(page.getByText("Style picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(imagesSection(page).getByText("Style picture saved.", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     const pointers = await db.clothingItemImage.findMany({ where: { clothingItemId: jacket.id } });
     expect(pointers.map((pointer) => pointer.kind).sort()).toEqual(["FABRIC", "STYLE"]);

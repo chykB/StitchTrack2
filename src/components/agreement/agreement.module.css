@@ -1,0 +1,154 @@
+.agreement {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: 0.75rem;
+  background: var(--stitchtrack-color-surface);
+  min-width: 0;
+}
+
+.agreement + .agreement {
+  margin-top: 1rem;
+}
+
+.header {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.header h2,
+.header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.85rem;
+  margin: 0;
+  color: var(--stitchtrack-color-on-surface-variant);
+  font-size: 0.875rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--stitchtrack-color-outline);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--stitchtrack-color-on-surface);
+}
+
+.section {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.section h3,
+.section h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.muted {
+  margin: 0;
+  color: var(--stitchtrack-color-on-surface-variant);
+  font-size: 0.875rem;
+}
+
+.termList {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.termList dt {
+  font-weight: 600;
+}
+
+.termList dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  white-space: pre-wrap;
+}
+
+.entries {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.entries dt {
+  font-weight: 600;
+}
+
+.entries dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.entryPair {
+  display: contents;
+}
+
+.imageGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+}
+
+.imagePanel {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  padding: 0.75rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: 0.75rem;
+  background: var(--stitchtrack-color-surface-container-low);
+  min-width: 0;
+}
+
+.imagePanel h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 18rem;
+  object-fit: contain;
+  border-radius: 0.5rem;
+  background: var(--stitchtrack-color-surface);
+}
+
+.imageMeta {
+  margin: 0;
+  color: var(--stitchtrack-color-on-surface-variant);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .termList,
+  .entries {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .termList dd,
+  .entries dd {
+    margin-bottom: 0.5rem;
+  }
+}

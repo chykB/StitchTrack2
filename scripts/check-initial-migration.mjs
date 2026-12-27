@@ -7,6 +7,7 @@ import { assertMeasurementMigration, withoutMeasurementChecks } from "./check-me
 import { assertOrderMigration, withoutOrderChecks } from "./check-order-migration.mjs";
 import { assertImageMigration, withoutImageChecks } from "./check-image-migration.mjs";
 import { assertClientAccessMigration, withoutClientAccessStatements } from "./check-client-access-migration.mjs";
+import { assertAgreementMigration, withoutAgreementStatements } from "./check-agreement-migration.mjs";
 const checks = [
   { from: ["--from-empty"], to: "prisma/baselines/task02.prisma", migration: "20261127000000_identity_business" },
   { from: ["--from-schema", "prisma/baselines/task02.prisma"], to: "prisma/baselines/task04.prisma", migration: "20261128000000_tailor_authentication" },
@@ -15,7 +16,8 @@ const checks = [
   { from: ["--from-schema", "prisma/baselines/task06.prisma"], to: "prisma/baselines/task07.prisma", migration: "20261208000000_measurement_history" },
   { from: ["--from-schema", "prisma/baselines/task07.prisma"], to: "prisma/baselines/task08.prisma", migration: "20261209000000_orders_clothing_items" },
   { from: ["--from-schema", "prisma/baselines/task08.prisma"], to: "prisma/baselines/task09.prisma", migration: "20261210000000_private_images" },
-  { from: ["--from-schema", "prisma/baselines/task09.prisma"], to: "prisma/schema.prisma", migration: "20261215000000_client_access" },
+  { from: ["--from-schema", "prisma/baselines/task09.prisma"], to: "prisma/baselines/task10.prisma", migration: "20261215000000_client_access" },
+  { from: ["--from-schema", "prisma/baselines/task10.prisma"], to: "prisma/schema.prisma", migration: "20261222000000_agreement_versions" },
 ];
 for (const check of checks) {
   const result = spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "diff", ...check.from, "--to-schema", check.to, "--script"], { encoding: "utf8" });
@@ -27,6 +29,7 @@ for (const check of checks) {
   if (check.migration === "20261209000000_orders_clothing_items") assertOrderMigration(migration);
   if (check.migration === "20261210000000_private_images") assertImageMigration(migration);
   if (check.migration === "20261215000000_client_access") assertClientAccessMigration(migration);
+  if (check.migration === "20261222000000_agreement_versions") assertAgreementMigration(migration);
   const expected = check.migration === "20261208000000_measurement_history"
     ? withoutMeasurementChecks(migration)
     : check.migration === "20261209000000_orders_clothing_items"
@@ -35,7 +38,9 @@ for (const check of checks) {
         ? withoutImageChecks(migration)
         : check.migration === "20261215000000_client_access"
           ? withoutClientAccessStatements(migration)
-          : migration;
+          : check.migration === "20261222000000_agreement_versions"
+            ? withoutAgreementStatements(migration)
+            : migration;
   assert.equal(result.stdout.replaceAll("\r\n", "\n").trim(), expected.replaceAll("\r\n", "\n").trim(), "Prepared migration differs: " + check.migration);
   console.log(check.migration + " matches its schema diff (offline; no database connection).");
 }
