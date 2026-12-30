@@ -4,7 +4,10 @@ import { getDatabase } from "@/lib/db";
 import { RequestError } from "@/lib/request";
 import { getRequestSession } from "@/modules/auth/session";
 import { loadClientPortal } from "@/modules/client-auth/portal";
-import { getClientRelationshipAgreementVersion } from "@/modules/agreement/service";
+import {
+  getClientRelationshipAgreementVersion,
+  listClientAgreementVersions,
+} from "@/modules/agreement/service";
 import {
   ClientNoAccess,
   ClientPortalUnavailable,
@@ -58,12 +61,20 @@ export default async function ClientAgreementDetailsPage({
       if (!relationship) return <ClientAgreementUnavailable />;
 
       let agreement;
+      let itemAgreements;
       try {
         agreement = await getClientRelationshipAgreementVersion(
           database,
           session,
           relationship.relationshipId,
           agreementId,
+        );
+        itemAgreements = await listClientAgreementVersions(
+          database,
+          session,
+          relationship.relationshipId,
+          agreement.orderId,
+          agreement.clothingItemId,
         );
       } catch (error) {
         if (error instanceof RequestError && error.status === 401) {
@@ -87,6 +98,7 @@ export default async function ClientAgreementDetailsPage({
             authorizedAt: relationship.authorizedAt.toISOString(),
           }}
           agreement={agreement}
+          itemAgreements={itemAgreements}
         />
       );
     }

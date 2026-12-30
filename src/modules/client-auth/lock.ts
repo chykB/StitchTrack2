@@ -43,6 +43,9 @@ export async function lockUserRow(
 // Client-access locking contract. Transactions acquire shared
 // rows in this order and never invert it:
 //   User -> Customer -> ClientRelationship (id ASC) -> ClientChallenge (id ASC)
+// Agreement decisions take User -> Customer -> ClientRelationship before the
+// ClothingItem row lock and never acquire ClientChallenge; they therefore
+// preserve this order and serialize with relationship revocation.
 // Invitation acceptance takes User, then Customer, then its bound challenge.
 // Returning authentication takes User, the matching ACTIVE relationships, then
 // its bound challenge. Relationship revocation locks the affected client User

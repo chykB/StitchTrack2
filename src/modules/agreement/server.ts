@@ -4,6 +4,7 @@ import { getRequestSession } from "../auth/session";
 import { getImageStorageConfig } from "../image/config";
 import { createImageProvider } from "../image/provider";
 import {
+  handleClientAgreementDecisionRequest,
   handleClientAgreementImageRequest,
   handleClientAgreementRequest,
   handleClientAgreementsRequest,
@@ -11,6 +12,7 @@ import {
   handleItemAgreementReadinessRequest,
   handleItemAgreementRequest,
   handleItemAgreementsRequest,
+  handleItemAgreementWithdrawalRequest,
   type AgreementHttpDependencies,
 } from "./handler.ts";
 
@@ -79,6 +81,24 @@ export function itemAgreementRequest(
     : unavailable();
 }
 
+export function itemAgreementWithdrawalRequest(
+  request: Request,
+  orderId: string,
+  itemId: string,
+  agreementVersionId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleItemAgreementWithdrawalRequest(
+        request,
+        resolved,
+        orderId,
+        itemId,
+        agreementVersionId,
+      )
+    : unavailable();
+}
+
 export function itemAgreementImageRequest(
   request: Request,
   orderId: string,
@@ -116,6 +136,22 @@ export function clientAgreementRequest(
   const resolved = configured();
   return resolved
     ? handleClientAgreementRequest(request, resolved, relationshipId, agreementVersionId)
+    : unavailable();
+}
+
+export function clientAgreementDecisionRequest(
+  request: Request,
+  relationshipId: string,
+  agreementVersionId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleClientAgreementDecisionRequest(
+        request,
+        resolved,
+        relationshipId,
+        agreementVersionId,
+      )
     : unavailable();
 }
 

@@ -18,10 +18,16 @@ import {
   getAgreementDraftReadiness,
   listItemAgreementVersions,
 } from "@/modules/agreement/service";
+import {
+  agreementSubmissionBlock,
+  canTailorWithdraw,
+} from "@/modules/agreement/decision-ui";
 import { ClothingItemForm } from "@/components/order/clothing-item-form";
 import { ClothingItemImages } from "@/components/order/clothing-item-images";
 import { AgreementSubmission } from "@/components/order/agreement-submission";
+import { AgreementStatusSummary } from "@/components/agreement/agreement-status-summary";
 import { AgreementVersionDetails } from "@/components/agreement/agreement-version-details";
+import { TailorAgreementWithdrawal } from "@/components/agreement/agreement-withdrawal";
 import workspace from "@/components/business/workspace.module.css";
 import styles from "@/components/order/order.module.css";
 
@@ -62,7 +68,7 @@ export default async function ClothingItemDetails({
     if (error instanceof RequestError && error.status === 404) notFound();
     throw error;
   });
-  const hasSubmittedAgreement = agreementVersions.some((version) => version.state === "SUBMITTED");
+  const submissionBlock = agreementSubmissionBlock(agreementVersions);
 
   return (
     <>
@@ -73,7 +79,7 @@ export default async function ClothingItemDetails({
       </p>
       <h1>Clothing item details</h1>
       <p className={workspace.muted}>
-        Draft clothing item <span className={styles.badge}>Not approved</span>
+        Editable draft clothing item <span className={styles.badge}>Editable draft</span>
       </p>
 
       <section className={workspace.card} aria-labelledby="item-details-heading">
@@ -143,6 +149,14 @@ export default async function ClothingItemDetails({
         <ClothingItemImages orderId={profile.id} itemId={detail.id} initialState={images} />
       </section>
 
+      <section className={workspace.card} aria-labelledby="item-agreement-status-heading">
+        <AgreementStatusSummary
+          agreements={agreementVersions}
+          timeZone={business.timezone}
+          headingId="item-agreement-status-heading"
+        />
+      </section>
+
       <section className={workspace.card} aria-labelledby="agreement-submission-heading">
         <h2 id="agreement-submission-heading">Agreement readiness and submission</h2>
         <p>
@@ -156,7 +170,7 @@ export default async function ClothingItemDetails({
           item={detail}
           images={images.images}
           timeZone={business.timezone}
-          hasSubmittedAgreement={hasSubmittedAgreement}
+          submissionBlock={submissionBlock}
         />
       </section>
 
@@ -164,7 +178,8 @@ export default async function ClothingItemDetails({
         <h2 id="item-agreements-heading">Submitted agreement history</h2>
         <p className={workspace.muted}>
           Submitted agreement versions are immutable. Their terms, measurement snapshot and picture
-          references do not change when this draft is edited or its pictures are replaced.
+          references do not change when this draft is edited or its pictures are replaced. Decided
+          versions remain read-only historical records.
         </p>
         {agreementVersions.length === 0 ? (
           <p>No agreement version has been submitted for this clothing item yet.</p>
@@ -184,7 +199,17 @@ export default async function ClothingItemDetails({
                 encodeURIComponent(agreement.id) +
                 "/images"
               }
-            />
+            >
+              {canTailorWithdraw(agreement) ? (
+                <TailorAgreementWithdrawal
+                  orderId={profile.id}
+                  itemId={detail.id}
+                  agreementId={agreement.id}
+                  version={agreement.version}
+                  headingLevel="h4"
+                />
+              ) : null}
+            </AgreementVersionDetails>
           ))
         )}
       </section>

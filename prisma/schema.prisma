@@ -28,6 +28,7 @@ model User {
   acceptedInvitations    ClientInvitation[]      @relation("AcceptedInvitations")
   clientRelationships    ClientRelationship[]
   clientTermsAcceptances ClientTermsAcceptance[]
+  agreementDecisions     AgreementDecision[]
 }
 
 model Session {
@@ -175,9 +176,11 @@ model ClothingItem {
   price                Decimal?               @db.Decimal(12, 2)
   deliveryDate         DateTime?              @db.Date
   measurementVersionId String?
+  effectiveAgreementVersionId String?
   revision             Int                    @default(0)
   order                Order                  @relation(fields: [orderId, customerId], references: [id, customerId], onDelete: Restrict)
   measurementVersion   MeasurementVersion?    @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict)
+  effectiveAgreementVersion AgreementVersion? @relation("EffectiveAgreementVersion", fields: [effectiveAgreementVersionId, id, orderId, customerId], references: [id, clothingItemId, orderId, customerId], onDelete: Restrict, onUpdate: Restrict)
   imageAssets          ImageAsset[]
   imageOperations      ImageUploadOperation[]
   agreementVersions    AgreementVersion[]
@@ -187,6 +190,7 @@ model ClothingItem {
   @@unique([id, orderId])
   @@index([orderId])
   @@index([measurementVersionId, customerId])
+  @@index([effectiveAgreementVersionId])
 }
 
 model MeasurementEntry {
@@ -510,7 +514,9 @@ model ClientRelationship {
   user            User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   invitation      ClientInvitation        @relation(fields: [invitationId, businessId, customerId, email, userId], references: [id, businessId, customerId, email, acceptedByUserId], onDelete: Restrict, onUpdate: Restrict)
   verifiedEmail   VerifiedEmail           @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
+  agreementDecisions AgreementDecision[]
 
+  @@unique([id, businessId, customerId, userId])
   @@index([userId, state])
   @@index([businessId, state])
   @@index([verifiedEmailId])
@@ -530,16 +536,30 @@ model ClientTermsAcceptance {
 }
 
 // ---------------------------------------------------------------------------
-// Agreements (Task 11)
+// Agreements (Tasks 11 and 12)
 //
 // ClothingItem remains the editable draft. Submitted agreement versions are
 // immutable snapshots of the draft terms and reference exact immutable
-// MeasurementVersion and ImageAsset rows. Decisions and effective-version
-// selection are introduced by Task 12; Task 11 only records SUBMITTED versions.
+// MeasurementVersion and ImageAsset rows. Task 12 adds append-only decisions
+// and the item's current effective approved version.
 // ---------------------------------------------------------------------------
 
 enum AgreementVersionState {
   SUBMITTED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum AgreementDecisionOutcome {
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum AgreementDecisionActorType {
+  CLIENT
+  TAILOR
 }
 
 // A submitted agreement version for one clothing item. Draft values remain on
@@ -570,13 +590,46 @@ model AgreementVersion {
   clothingItem         ClothingItem           @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
   measurementVersion   MeasurementVersion     @relation(fields: [measurementVersionId, customerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
   images               AgreementVersionImage[]
+  decision             AgreementDecision?
+  effectiveForClothingItems ClothingItem[]     @relation("EffectiveAgreementVersion")
 
   @@unique([clothingItemId, version])
   @@unique([clothingItemId, idempotencyKey])
   @@unique([id, clothingItemId, orderId, businessId])
+  @@unique([id, businessId, customerId, orderId, clothingItemId])
+  @@unique([id, clothingItemId, orderId, customerId])
   @@index([orderId, customerId])
   @@index([businessId, customerId, submittedAt])
   @@index([measurementVersionId, customerId])
+}
+
+// One append-only final resolution for one submitted agreement version. The
+// composite foreign keys bind the decision to the exact agreement scope and,
+// for client outcomes, to the exact linked client relationship and actor. The
+// database cannot enforce state-transition rules or that an effective pointer
+// references an approved version; those invariants remain transactional service
+// obligations. No application update or delete path is exposed.
+model AgreementDecision {
+  id                   String                      @id @default(cuid())
+  agreementVersionId   String                      @unique
+  businessId           String
+  customerId           String
+  orderId              String
+  clothingItemId       String
+  outcome              AgreementDecisionOutcome
+  actorType            AgreementDecisionActorType
+  actorUserId          String
+  clientRelationshipId String?
+  reason               String?
+  decidedAt            DateTime                    @default(now())
+  agreementVersion     AgreementVersion            @relation(fields: [agreementVersionId, businessId, customerId, orderId, clothingItemId], references: [id, businessId, customerId, orderId, clothingItemId], onDelete: Restrict, onUpdate: Restrict)
+  actorUser            User                        @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  clientRelationship   ClientRelationship?         @relation(fields: [clientRelationshipId, businessId, customerId, actorUserId], references: [id, businessId, customerId, userId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([agreementVersionId, businessId, customerId, orderId, clothingItemId])
+  @@index([businessId, customerId, decidedAt])
+  @@index([actorUserId])
+  @@index([clientRelationshipId])
 }
 
 // Exact immutable image asset references for one submitted agreement version.

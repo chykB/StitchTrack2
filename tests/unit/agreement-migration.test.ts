@@ -26,7 +26,7 @@ test("Task 11 reuses ClothingItem as the draft and records immutable submitted v
 
   const state = schema.match(/enum AgreementVersionState \{([\s\S]*?)\n\}/)?.[1];
   assert.ok(state, "AgreementVersionState enum must exist");
-  assert.deepEqual(state.trim().split(/\s+/), ["SUBMITTED"]);
+  assert.deepEqual(state.trim().split(/\s+/), ["SUBMITTED", "APPROVED", "REJECTED", "WITHDRAWN"]);
 
   const agreement = model("AgreementVersion");
   for (const field of [

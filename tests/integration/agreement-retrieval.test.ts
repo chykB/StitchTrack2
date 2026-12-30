@@ -571,8 +571,10 @@ function sessionForClient(
 function assertAgreementProfileAllowlist(profile: AgreementVersionProfile) {
   assert.deepEqual(Object.keys(profile).sort(), [
     "clothingItemId",
+    "decision",
     "deliveryDate",
     "description",
+    "effective",
     "fabricNotes",
     "id",
     "images",
@@ -927,6 +929,8 @@ try {
     clothingItemId: itemA1.id,
     version: 1,
     state: "SUBMITTED",
+    effective: false,
+    decision: null,
     description: "Submitted retrieval terms A1",
     notes: "Submitted general note A1.",
     fabricNotes: "Submitted fabric note A1.",

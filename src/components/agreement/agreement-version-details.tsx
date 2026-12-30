@@ -1,7 +1,12 @@
+import type { ReactNode } from "react";
 import type {
   AgreementImageDescriptor,
   AgreementVersionProfile,
 } from "@/modules/agreement/types";
+import {
+  agreementActorLabel,
+  agreementStateLabel,
+} from "@/modules/agreement/decision-ui";
 import { formatNaira, formatOrderTimestamp } from "@/modules/order/format";
 import { formatMeasurementDate } from "@/modules/measurement/format";
 import { MEASUREMENT_UNIT_LABELS } from "@/modules/measurement/validation";
@@ -47,6 +52,13 @@ function HistoricalImage({
   );
 }
 
+function stateBadgeClass(state: AgreementVersionProfile["state"]) {
+  if (state === "SUBMITTED") return styles.submittedBadge;
+  if (state === "APPROVED") return styles.approvedBadge;
+  if (state === "REJECTED") return styles.rejectedBadge;
+  return styles.withdrawnBadge;
+}
+
 // Shared immutable submitted-agreement presentation for the tailor workspace
 // and the authorized client portal. It receives only the strict allowlisted
 // AgreementVersionProfile: drafts, current pointers, provider identifiers,
@@ -56,27 +68,67 @@ export function AgreementVersionDetails({
   imageBaseUrl,
   timeZone,
   headingLevel = "h3",
+  children,
 }: {
   agreement: AgreementVersionProfile;
   imageBaseUrl: string;
   timeZone: string;
   headingLevel?: "h2" | "h3";
+  children?: ReactNode;
 }) {
   const Heading = headingLevel;
   const Subheading = headingLevel === "h2" ? "h3" : "h4";
   const headingId = "agreement-" + agreement.id + "-heading";
   const unit = MEASUREMENT_UNIT_LABELS[agreement.measurement.unit];
+  const decision = agreement.decision;
 
   return (
     <article className={styles.agreement} aria-labelledby={headingId}>
       <header className={styles.header}>
         <Heading id={headingId}>Submitted agreement version {agreement.version}</Heading>
         <p className={styles.meta}>
-          <span className={styles.badge}>Submitted</span>
+          <span className={styles.badge + " " + stateBadgeClass(agreement.state)}>
+            {agreementStateLabel(agreement.state)}
+          </span>
+          {agreement.effective && (
+            <span className={styles.badge + " " + styles.effectiveBadge}>
+              Effective agreement
+            </span>
+          )}
           <span>Immutable agreement record</span>
           <span>Submitted {formatOrderTimestamp(agreement.submittedAt, timeZone)}</span>
+          {decision && (
+            <span>Decided {formatOrderTimestamp(decision.decidedAt, timeZone)}</span>
+          )}
         </p>
       </header>
+
+      {decision && (
+        <section className={styles.section} aria-labelledby={headingId + "-decision"}>
+          <Subheading id={headingId + "-decision"}>Decision record</Subheading>
+          <dl className={styles.termList}>
+            <dt>Decision</dt>
+            <dd>{agreementStateLabel(agreement.state)}</dd>
+            <dt>Decided by</dt>
+            <dd>{agreementActorLabel(decision.actorType)}</dd>
+            <dt>Decision date</dt>
+            <dd>{formatOrderTimestamp(decision.decidedAt, timeZone)}</dd>
+            <dt>
+              {decision.outcome === "REJECTED"
+                ? "Rejection reason"
+                : decision.outcome === "WITHDRAWN"
+                  ? "Withdrawal reason"
+                  : "Reason"}
+            </dt>
+            <dd className={styles.notes}>
+              {decision.reason ??
+                (decision.outcome === "APPROVED"
+                  ? "No reason recorded for approval"
+                  : "No reason was provided")}
+            </dd>
+          </dl>
+        </section>
+      )}
 
       <section className={styles.section} aria-labelledby={headingId + "-terms"}>
         <Subheading id={headingId + "-terms"}>Submitted terms</Subheading>
@@ -96,7 +148,10 @@ export function AgreementVersionDetails({
           <dt>Version</dt>
           <dd>{agreement.version}</dd>
           <dt>Status</dt>
-          <dd>Submitted</dd>
+          <dd>
+            {agreementStateLabel(agreement.state)}
+            {agreement.effective ? " — effective agreement" : ""}
+          </dd>
         </dl>
       </section>
 
@@ -145,6 +200,8 @@ export function AgreementVersionDetails({
           ))}
         </dl>
       </section>
+
+      {children}
     </article>
   );
 }

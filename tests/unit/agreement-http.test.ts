@@ -191,6 +191,7 @@ function createFixture() {
       id: "item-1",
       orderId: "order-1",
       customerId: "customer-1",
+      effectiveAgreementVersionId: null as string | null,
       description: "Submitted draft description",
       notes: null as string | null,
       fabricNotes: null as string | null,
@@ -287,6 +288,8 @@ function createFixture() {
   const enrichAgreement = () => ({
     ...state.agreement,
     measurementVersion: measurement,
+    clothingItem: state.item,
+    decision: null,
     images: state.agreementImages.map((image) => ({ ...image })),
   });
 
@@ -428,6 +431,8 @@ function createFixture() {
     clothingItemId: agreement.clothingItemId,
     version: agreement.version,
     state: "SUBMITTED" as const,
+    effective: false,
+    decision: null,
     description: agreement.description,
     notes: agreement.notes,
     fabricNotes: agreement.fabricNotes,

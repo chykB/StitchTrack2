@@ -51,12 +51,43 @@ export type AgreementMeasurementSnapshot = {
   entries: MeasurementEntryProfile[];
 };
 
+export type AgreementVersionStateValue =
+  | "SUBMITTED"
+  | "APPROVED"
+  | "REJECTED"
+  | "WITHDRAWN";
+
+export type AgreementDecisionOutcomeValue = "APPROVED" | "REJECTED" | "WITHDRAWN";
+
+export type AgreementDecisionActorTypeValue = "CLIENT" | "TAILOR";
+
+// Shared across HTTP validation and browser forms so the 500-character reason
+// contract is enforced consistently before and after submission.
+export const AGREEMENT_DECISION_REASON_MAX = 500;
+
+// Explicit allowlist for historical decision metadata. Actor user IDs, client
+// relationship IDs and authorization evidence are never part of this profile.
+export type AgreementDecisionProfile = {
+  outcome: AgreementDecisionOutcomeValue;
+  actorType: AgreementDecisionActorTypeValue;
+  reason: string | null;
+  decidedAt: string;
+};
+
+// Returned by decision domain operations. The decision service never returns
+// raw rows containing actor or relationship identifiers.
+export type AgreementDecisionResult = AgreementDecisionProfile & {
+  agreementVersionId: string;
+};
+
 export type AgreementVersionProfile = {
   id: string;
   orderId: string;
   clothingItemId: string;
   version: number;
-  state: "SUBMITTED";
+  state: AgreementVersionStateValue;
+  // True only when this version is the clothing item's effective agreement.
+  effective: boolean;
   description: string;
   notes: string | null;
   fabricNotes: string | null;
@@ -68,5 +99,6 @@ export type AgreementVersionProfile = {
     fabric: AgreementImageDescriptor;
     style: AgreementImageDescriptor;
   };
+  decision: AgreementDecisionProfile | null;
   submittedAt: string;
 };

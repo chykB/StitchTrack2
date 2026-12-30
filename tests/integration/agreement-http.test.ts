@@ -530,8 +530,10 @@ function assertPrivateImageHeaders(response: Response, contentType: string) {
 function assertProfileAllowlist(profile: AgreementVersionProfile) {
   assert.deepEqual(Object.keys(profile).sort(), [
     "clothingItemId",
+    "decision",
     "deliveryDate",
     "description",
+    "effective",
     "fabricNotes",
     "id",
     "images",

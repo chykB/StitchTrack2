@@ -1,6 +1,9 @@
 import Link from "next/link";
 import type { AgreementVersionProfile } from "@/modules/agreement/types";
+import { canClientDecide } from "@/modules/agreement/decision-ui";
 import { AgreementVersionDetails } from "@/components/agreement/agreement-version-details";
+import { AgreementStatusSummary } from "@/components/agreement/agreement-status-summary";
+import { ClientAgreementDecision } from "./agreement-decision";
 import { ClientSignOut } from "./views";
 import styles from "./client.module.css";
 
@@ -72,7 +75,9 @@ export function ClientRelationshipAgreements({
         <h2 id="client-agreements-heading">Submitted agreement versions</h2>
         <p className={styles.muted}>
           Only submitted agreement versions for this authorized business relationship are shown.
-          Editable drafts and records from other relationships are not included.
+          Editable drafts and records from other relationships are not included. Each version shows
+          its decision status; an approved version marked &ldquo;Effective agreement&rdquo; is the
+          current effective agreement for its clothing item.
         </p>
         {agreements.length === 0 ? (
           <p>No submitted agreements are available for this authorized relationship yet.</p>
@@ -116,9 +121,11 @@ export function ClientRelationshipAgreements({
 export function ClientAgreementDetailsView({
   relationship,
   agreement,
+  itemAgreements,
 }: {
   relationship: ClientAgreementRelationshipView;
   agreement: AgreementVersionProfile;
+  itemAgreements: AgreementVersionProfile[];
 }) {
   return (
     <>
@@ -140,6 +147,16 @@ export function ClientAgreementDetailsView({
         Business relationship: {relationship.businessName} · authorized{" "}
         {formatDate(relationship.authorizedAt)}.
       </p>
+      <section
+        className={styles.card}
+        aria-labelledby={"client-agreement-status-heading-" + agreement.clothingItemId}
+      >
+        <AgreementStatusSummary
+          agreements={itemAgreements}
+          timeZone={UTC}
+          headingId={"client-agreement-status-heading-" + agreement.clothingItemId}
+        />
+      </section>
       <AgreementVersionDetails
         agreement={agreement}
         timeZone={UTC}
@@ -151,7 +168,16 @@ export function ClientAgreementDetailsView({
           encodeURIComponent(agreement.id) +
           "/images"
         }
-      />
+      >
+        {canClientDecide(agreement) ? (
+          <ClientAgreementDecision
+            relationshipId={relationship.relationshipId}
+            agreementId={agreement.id}
+            version={agreement.version}
+            headingLevel="h3"
+          />
+        ) : null}
+      </AgreementVersionDetails>
       <p className={styles.muted}>
         Submitted and measurement dates are shown in UTC. Submitted agreement versions are
         immutable.

@@ -10,6 +10,7 @@ import { bodyBuffer } from "../image/multipart.ts";
 import { privateDeliveryHeaders } from "../image/handler.ts";
 import type { ImageStorage } from "../image/service.ts";
 import {
+  approveAgreementVersion,
   getAgreementDraftReadiness,
   getClientRelationshipAgreementVersion,
   getItemAgreementVersion,
@@ -17,8 +18,11 @@ import {
   listItemAgreementVersions,
   readClientRelationshipAgreementImage,
   readItemAgreementImage,
+  rejectAgreementVersion,
   submitAgreementVersion,
+  withdrawAgreementVersion,
 } from "./service.ts";
+import { parseAgreementClientDecisionRequest } from "./validation.ts";
 
 export type AgreementHttpDatabase = Pick<
   PrismaClient,
@@ -29,12 +33,14 @@ export type AgreementHttpDatabase = Pick<
   | "clothingItemImage"
   | "agreementVersion"
   | "agreementVersionImage"
+  | "agreementDecision"
   | "session"
   | "user"
   | "verifiedEmail"
   | "clientTermsAcceptance"
   | "clientRelationship"
   | "$transaction"
+  | "$queryRaw"
 >;
 
 export type AgreementHttpDependencies = {
@@ -76,7 +82,7 @@ function rejectQuery(url: URL) {
   if (url.search) throw new RequestError(400, "Unexpected query parameters.");
 }
 
-async function readSubmissionBody(request: Request) {
+async function readAgreementJsonBody(request: Request) {
   try {
     return await readJsonBody(request);
   } catch {
@@ -124,7 +130,7 @@ export function handleItemAgreementsRequest(
 
     const session = await dependencies.session(request.headers);
     requireTailorCapability(session);
-    const input = method === "POST" ? await readSubmissionBody(request) : undefined;
+    const input = method === "POST" ? await readAgreementJsonBody(request) : undefined;
     const database = dependencies.database();
 
     if (method === "GET") {
@@ -156,6 +162,43 @@ export function handleItemAgreementRequest(
     requireTailorCapability(session);
     const agreement = await getItemAgreementVersion(
       dependencies.database(),
+      session,
+      orderId,
+      itemId,
+      agreementVersionId,
+    );
+    return json({ agreement });
+  });
+}
+
+export function handleItemAgreementWithdrawalRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  orderId: string,
+  itemId: string,
+  agreementVersionId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+    rejectQuery(new URL(request.url));
+    if (!isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireTailorCapability(session);
+    const input = await readAgreementJsonBody(request);
+    const database = dependencies.database();
+    await withdrawAgreementVersion(
+      database,
+      session,
+      orderId,
+      itemId,
+      agreementVersionId,
+      input,
+    );
+    const agreement = await getItemAgreementVersion(
+      database,
       session,
       orderId,
       itemId,
@@ -231,6 +274,52 @@ export function handleClientAgreementRequest(
     requireClientCapability(session);
     const agreement = await getClientRelationshipAgreementVersion(
       dependencies.database(),
+      session,
+      relationshipId,
+      agreementVersionId,
+    );
+    return json({ agreement }, 200, true);
+  }, true);
+}
+
+export function handleClientAgreementDecisionRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  relationshipId: string,
+  agreementVersionId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, true);
+    rejectQuery(new URL(request.url));
+    if (!isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireClientCapability(session);
+    const decision = parseAgreementClientDecisionRequest(
+      await readAgreementJsonBody(request),
+    );
+    const database = dependencies.database();
+    if (decision.decision === "APPROVED") {
+      await approveAgreementVersion(
+        database,
+        session,
+        relationshipId,
+        agreementVersionId,
+        {},
+      );
+    } else {
+      await rejectAgreementVersion(
+        database,
+        session,
+        relationshipId,
+        agreementVersionId,
+        { reason: decision.reason },
+      );
+    }
+    const agreement = await getClientRelationshipAgreementVersion(
+      database,
       session,
       relationshipId,
       agreementVersionId,

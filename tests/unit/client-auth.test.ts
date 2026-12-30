@@ -8426,6 +8426,7 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
     [
       "api/client/invitations/accept/route.ts",
       "api/client/invitations/challenge/route.ts",
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/decision/route.ts",
       "api/client/relationships/[relationshipId]/agreements/[agreementId]/images/[kind]/[variant]/route.ts",
       "api/client/relationships/[relationshipId]/agreements/[agreementId]/route.ts",
       "api/client/relationships/[relationshipId]/agreements/route.ts",
@@ -8448,6 +8449,7 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
       .map((file) => file.path)
       .sort(),
     [
+      "api/client/relationships/[relationshipId]/agreements/[agreementId]/decision/route.ts",
       "api/client/relationships/[relationshipId]/agreements/[agreementId]/images/[kind]/[variant]/route.ts",
       "api/client/relationships/[relationshipId]/agreements/[agreementId]/route.ts",
       "api/client/relationships/[relationshipId]/agreements/route.ts",
@@ -8522,6 +8524,12 @@ test("client HTTP route handlers are narrowly scoped alongside the approved clie
       assert.doesNotMatch(source, new RegExp(`export (async )?function ${method}\\(`));
     }
   }
+  const clientDecisionRouteSource = sourceOf(
+    "api/client/relationships/[relationshipId]/agreements/[agreementId]/decision/route.ts",
+  );
+  assert.match(clientDecisionRouteSource, /clientAgreementDecisionRequest/);
+  assert.match(clientDecisionRouteSource, /@\/modules\/agreement\/server/);
+  assert.match(clientDecisionRouteSource, /export const POST = handle;/);
   for (const file of files) {
     const source = readFileSync(file.fullPath, "utf8");
     assert.doesNotMatch(

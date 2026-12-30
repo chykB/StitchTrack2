@@ -13,7 +13,14 @@ import {
   type TailorAgreementDatabase,
 } from "./authorization.ts";
 import { requireClientRelationship } from "../client-auth/authorization.ts";
-import type { AgreementImageDescriptor, AgreementVersionProfile } from "./types.ts";
+import type {
+  AgreementDecisionActorTypeValue,
+  AgreementDecisionOutcomeValue,
+  AgreementDecisionProfile,
+  AgreementImageDescriptor,
+  AgreementVersionProfile,
+  AgreementVersionStateValue,
+} from "./types.ts";
 
 type TailorReadDatabase = TailorAgreementDatabase & Pick<PrismaClient, "agreementVersion">;
 type ClientReadDatabase = ClientAgreementDatabase & Pick<PrismaClient, "agreementVersion">;
@@ -50,6 +57,27 @@ const AGREEMENT_VERSION_SELECT = {
         select: { name: true, value: true },
         orderBy: { position: "asc" },
       },
+    },
+  },
+  clothingItem: {
+    select: {
+      id: true,
+      orderId: true,
+      customerId: true,
+      effectiveAgreementVersionId: true,
+    },
+  },
+  decision: {
+    select: {
+      agreementVersionId: true,
+      businessId: true,
+      customerId: true,
+      orderId: true,
+      clothingItemId: true,
+      outcome: true,
+      actorType: true,
+      reason: true,
+      decidedAt: true,
     },
   },
   images: {
@@ -131,6 +159,74 @@ function agreementImageDescriptor(
   };
 }
 
+const AGREEMENT_VERSION_STATES: readonly AgreementVersionStateValue[] = [
+  "SUBMITTED",
+  "APPROVED",
+  "REJECTED",
+  "WITHDRAWN",
+];
+
+const DECISION_OUTCOMES: readonly AgreementDecisionOutcomeValue[] = [
+  "APPROVED",
+  "REJECTED",
+  "WITHDRAWN",
+];
+
+const DECISION_ACTOR_TYPES: readonly AgreementDecisionActorTypeValue[] = [
+  "CLIENT",
+  "TAILOR",
+];
+
+function validDecisionReason(reason: string | null): boolean {
+  if (reason === null) return true;
+  return (
+    reason.trim().length > 0 &&
+    reason.length <= 500 &&
+    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(reason)
+  );
+}
+
+function agreementDecisionProfile(
+  version: AgreementVersionRow,
+  scope: AgreementScope,
+): AgreementDecisionProfile | null {
+  const decision = version.decision;
+  if (version.state === "SUBMITTED") {
+    if (decision !== null) throw unavailableRecord();
+    return null;
+  }
+  if (!decision) throw unavailableRecord();
+  if (
+    decision.agreementVersionId !== version.id ||
+    decision.businessId !== scope.businessId ||
+    decision.customerId !== scope.customerId ||
+    decision.orderId !== scope.orderId ||
+    decision.clothingItemId !== scope.clothingItemId ||
+    !DECISION_OUTCOMES.includes(decision.outcome) ||
+    !DECISION_ACTOR_TYPES.includes(decision.actorType) ||
+    decision.outcome !== version.state
+  ) {
+    throw unavailableRecord();
+  }
+  const expectedActor: AgreementDecisionActorTypeValue =
+    version.state === "WITHDRAWN" ? "TAILOR" : "CLIENT";
+  if (decision.actorType !== expectedActor) throw unavailableRecord();
+  if (version.state === "APPROVED" && decision.reason !== null) throw unavailableRecord();
+  if (version.state === "WITHDRAWN") {
+    if (decision.reason === null || !validDecisionReason(decision.reason)) {
+      throw unavailableRecord();
+    }
+  }
+  if (!validDecisionReason(decision.reason)) throw unavailableRecord();
+
+  return {
+    outcome: decision.outcome,
+    actorType: decision.actorType,
+    reason: decision.reason,
+    decidedAt: new Date(decision.decidedAt).toISOString(),
+  };
+}
+
 function agreementVersionProfile(
   version: AgreementVersionRow,
   scope: AgreementScope,
@@ -140,7 +236,7 @@ function agreementVersionProfile(
     version.customerId !== scope.customerId ||
     version.orderId !== scope.orderId ||
     version.clothingItemId !== scope.clothingItemId ||
-    version.state !== "SUBMITTED"
+    !AGREEMENT_VERSION_STATES.includes(version.state)
   ) {
     throw new RequestError(404, "Agreement version not found.");
   }
@@ -152,6 +248,22 @@ function agreementVersionProfile(
     measurement.businessId !== scope.businessId ||
     measurement.customerId !== scope.customerId
   ) {
+    throw unavailableRecord();
+  }
+
+  const clothingItem = version.clothingItem;
+  if (
+    !clothingItem ||
+    clothingItem.id !== version.clothingItemId ||
+    clothingItem.orderId !== scope.orderId ||
+    clothingItem.customerId !== scope.customerId
+  ) {
+    throw unavailableRecord();
+  }
+
+  const effective = clothingItem.effectiveAgreementVersionId === version.id;
+  const decision = agreementDecisionProfile(version, scope);
+  if (effective && (version.state !== "APPROVED" || decision?.outcome !== "APPROVED")) {
     throw unavailableRecord();
   }
 
@@ -168,7 +280,8 @@ function agreementVersionProfile(
     orderId: version.orderId,
     clothingItemId: version.clothingItemId,
     version: version.version,
-    state: "SUBMITTED",
+    state: version.state,
+    effective,
     description: version.description,
     notes: version.notes,
     fabricNotes: version.fabricNotes,
@@ -187,6 +300,7 @@ function agreementVersionProfile(
       })),
     },
     images: { fabric, style },
+    decision,
     submittedAt: version.submittedAt.toISOString(),
   };
 }
@@ -282,10 +396,11 @@ export async function getClientAgreementVersion(
   return readScopedAgreementVersion(database, scope, versionId);
 }
 
-// Lists every submitted agreement version belonging to one authorized active
-// client relationship. The query is constrained by the relationship's exact
-// business and customer scope; no relationship, order or item identifier from
-// another client or business can enter the result set.
+// Lists every agreement version, including decided historical versions,
+// belonging to one authorized active client relationship. The query is
+// constrained by the relationship's exact business and customer scope; no
+// relationship, order or item identifier from another client or business can
+// enter the result set.
 export async function listClientRelationshipAgreementVersions(
   database: ClientReadDatabase,
   session: VerifiedSessionInput,
@@ -296,7 +411,6 @@ export async function listClientRelationshipAgreementVersions(
     where: {
       businessId: relationship.businessId,
       customerId: relationship.customerId,
-      state: "SUBMITTED",
     },
     orderBy: [{ submittedAt: "desc" }, { version: "desc" }, { id: "desc" }],
     select: AGREEMENT_VERSION_SELECT,
@@ -311,10 +425,11 @@ export async function listClientRelationshipAgreementVersions(
   );
 }
 
-// Retrieves one submitted agreement version inside an authorized relationship
-// without requiring the caller to supply order and item identifiers. The
-// version is first resolved under the relationship's exact business/customer
-// scope, then re-read through the existing item-scoped retrieval boundary.
+// Retrieves one agreement version, including a decided historical version,
+// inside an authorized relationship without requiring the caller to supply
+// order and item identifiers. The version is first resolved under the
+// relationship's exact business/customer scope, then re-read through the
+// existing item-scoped retrieval boundary.
 export async function getClientRelationshipAgreementVersion(
   database: ClientReadDatabase,
   session: VerifiedSessionInput,
@@ -328,7 +443,6 @@ export async function getClientRelationshipAgreementVersion(
       id: authorizedVersionId,
       businessId: relationship.businessId,
       customerId: relationship.customerId,
-      state: "SUBMITTED",
     },
     select: { orderId: true, clothingItemId: true },
   });

@@ -63,7 +63,6 @@ async function resolveHistoricalImage(
       customerId: true,
       orderId: true,
       clothingItemId: true,
-      state: true,
     },
   });
   if (
@@ -72,8 +71,7 @@ async function resolveHistoricalImage(
     version.businessId !== scope.businessId ||
     version.customerId !== scope.customerId ||
     version.orderId !== scope.orderId ||
-    version.clothingItemId !== scope.clothingItemId ||
-    version.state !== "SUBMITTED"
+    version.clothingItemId !== scope.clothingItemId
   ) {
     throw pictureNotFound();
   }
@@ -261,7 +259,6 @@ export async function readClientRelationshipAgreementImage(
       id: agreementVersionId,
       businessId: relationship.businessId,
       customerId: relationship.customerId,
-      state: "SUBMITTED",
     },
     select: { orderId: true, clothingItemId: true },
   });

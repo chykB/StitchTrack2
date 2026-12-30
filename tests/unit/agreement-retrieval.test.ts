@@ -209,7 +209,12 @@ function createFixture() {
     orderId: "order-1",
     clothingItemId: "item-1",
     version: 2,
-    state: "SUBMITTED" as const,
+    state: "SUBMITTED" as
+      | "SUBMITTED"
+      | "APPROVED"
+      | "REJECTED"
+      | "WITHDRAWN"
+      | string,
     description: "Submitted description",
     notes: "Submitted general note.",
     fabricNotes: "Submitted fabric note.",
@@ -260,6 +265,22 @@ function createFixture() {
     deliveryDate: new Date("2031-12-31T00:00:00.000Z"),
     measurementVersionId: "measurement-draft",
     revision: 9,
+    effectiveAgreementVersionId: null as string | null,
+  };
+
+  type AgreementDecisionFixture = {
+    id: string;
+    agreementVersionId: string;
+    businessId: string;
+    customerId: string;
+    orderId: string;
+    clothingItemId: string;
+    outcome: "APPROVED" | "REJECTED" | "WITHDRAWN";
+    actorType: "CLIENT" | "TAILOR";
+    actorUserId: string;
+    clientRelationshipId: string | null;
+    reason: string | null;
+    decidedAt: Date;
   };
 
   const state = {
@@ -329,11 +350,15 @@ function createFixture() {
     } as Record<string, typeof measurementRow>,
     agreements: [agreementRow] as Array<typeof agreementRow>,
     agreementImages: agreementImageRows as Array<(typeof agreementImageRows)[number]>,
+    decisions: [] as AgreementDecisionFixture[],
   };
 
   const enrichAgreement = (row: (typeof state.agreements)[number]) => ({
     ...row,
     measurementVersion: state.measurements[row.measurementVersionId] ?? null,
+    clothingItem: state.item,
+    decision:
+      state.decisions.find((decision) => decision.agreementVersionId === row.id) ?? null,
     images: state.agreementImages
       .filter((image) => image.agreementVersionId === row.id)
       .map((image) => ({ ...image })),
@@ -451,6 +476,8 @@ function createFixture() {
     clothingItemId: agreementRow.clothingItemId,
     version: agreementRow.version,
     state: "SUBMITTED" as const,
+    effective: false,
+    decision: null,
     description: agreementRow.description,
     notes: agreementRow.notes,
     fabricNotes: agreementRow.fabricNotes,
@@ -550,8 +577,10 @@ test("tailor list and get return exact allowlisted immutable terms without draft
 
   assert.deepEqual(Object.keys(profile).sort(), [
     "clothingItemId",
+    "decision",
     "deliveryDate",
     "description",
+    "effective",
     "fabricNotes",
     "id",
     "images",
@@ -604,6 +633,346 @@ test("tailor list and get return exact allowlisted immutable terms without draft
   }
   assert.equal(f.state.transactions, 0);
   assert.equal(f.state.calls.includes("clothingItemImage.findUnique"), false);
+});
+
+test("retrieval includes decided history with effective status and allowlisted decision metadata", async () => {
+  const f = createFixture();
+  const base = f.state.agreements[0];
+  const baseImages = f.state.agreementImages.filter(
+    (image) => image.agreementVersionId === base.id,
+  );
+  f.state.agreements = [];
+  f.state.agreementImages = [];
+  f.state.decisions = [];
+  const decisionTime = new Date("2026-02-03T04:05:06.000Z");
+
+  const addVersion = (options: {
+    id: string;
+    version: number;
+    state: "APPROVED" | "REJECTED" | "WITHDRAWN";
+    outcome: "APPROVED" | "REJECTED" | "WITHDRAWN";
+    actorType: "CLIENT" | "TAILOR";
+    reason: string | null;
+    decidedAt: Date;
+  }) => {
+    const row = {
+      ...base,
+      id: options.id,
+      version: options.version,
+      state: options.state,
+    };
+    f.state.agreements.push(row);
+    for (const image of baseImages) {
+      f.state.agreementImages.push({
+        ...image,
+        id: image.id + "-" + options.id,
+        agreementVersionId: options.id,
+      });
+    }
+    f.state.decisions.push({
+      id: "internal-decision-" + options.id,
+      agreementVersionId: options.id,
+      businessId: row.businessId,
+      customerId: row.customerId,
+      orderId: row.orderId,
+      clothingItemId: row.clothingItemId,
+      outcome: options.outcome,
+      actorType: options.actorType,
+      actorUserId: "internal-actor-user-id",
+      clientRelationshipId:
+        options.actorType === "CLIENT" ? "internal-relationship-id" : null,
+      reason: options.reason,
+      decidedAt: options.decidedAt,
+    });
+    return row;
+  };
+
+  const rejected = addVersion({
+    id: "agreement-rejected",
+    version: 1,
+    state: "REJECTED",
+    outcome: "REJECTED",
+    actorType: "CLIENT",
+    reason: "Please shorten the sleeves.",
+    decidedAt: decisionTime,
+  });
+  addVersion({
+    id: "agreement-withdrawn",
+    version: 2,
+    state: "WITHDRAWN",
+    outcome: "WITHDRAWN",
+    actorType: "TAILOR",
+    reason: "Fabric is unavailable.",
+    decidedAt: decisionTime,
+  });
+  const approved = addVersion({
+    id: "agreement-approved",
+    version: 3,
+    state: "APPROVED",
+    outcome: "APPROVED",
+    actorType: "CLIENT",
+    reason: null,
+    decidedAt: decisionTime,
+  });
+  f.state.item!.effectiveAgreementVersionId = approved.id;
+
+  const list = await listItemAgreementVersions(
+    f.database as never,
+    tailorSession(),
+    "order-1",
+    "item-1",
+  );
+  assert.deepEqual(
+    list.map((profile) => ({
+      id: profile.id,
+      state: profile.state,
+      effective: profile.effective,
+      decision: profile.decision,
+    })),
+    [
+      {
+        id: "agreement-approved",
+        state: "APPROVED",
+        effective: true,
+        decision: {
+          outcome: "APPROVED",
+          actorType: "CLIENT",
+          reason: null,
+          decidedAt: decisionTime.toISOString(),
+        },
+      },
+      {
+        id: "agreement-withdrawn",
+        state: "WITHDRAWN",
+        effective: false,
+        decision: {
+          outcome: "WITHDRAWN",
+          actorType: "TAILOR",
+          reason: "Fabric is unavailable.",
+          decidedAt: decisionTime.toISOString(),
+        },
+      },
+      {
+        id: "agreement-rejected",
+        state: "REJECTED",
+        effective: false,
+        decision: {
+          outcome: "REJECTED",
+          actorType: "CLIENT",
+          reason: "Please shorten the sleeves.",
+          decidedAt: decisionTime.toISOString(),
+        },
+      },
+    ],
+  );
+
+  for (const profile of list) {
+    assert.equal(profile.decision !== null, true);
+    assert.deepEqual(Object.keys(profile.decision!).sort(), [
+      "actorType",
+      "decidedAt",
+      "outcome",
+      "reason",
+    ]);
+  }
+  const relationshipList = await listClientRelationshipAgreementVersions(
+    f.database as never,
+    clientSession(),
+    "relationship-1",
+  );
+  assert.deepEqual(
+    relationshipList.map((profile) => profile.id),
+    ["agreement-approved", "agreement-withdrawn", "agreement-rejected"],
+  );
+  const relationshipGet = await getClientRelationshipAgreementVersion(
+    f.database as never,
+    clientSession(),
+    "relationship-1",
+    rejected.id,
+  );
+  assert.equal(relationshipGet.decision?.reason, "Please shorten the sleeves.");
+
+  const serialized = JSON.stringify({ list, relationshipList, relationshipGet });
+  for (const forbidden of [
+    "internal-actor-user-id",
+    "internal-relationship-id",
+    "internal-decision-",
+    "actorUserId",
+    "clientRelationshipId",
+  ]) {
+    assert.equal(serialized.includes(forbidden), false, forbidden);
+  }
+
+  const decidedImage = await readItemAgreementImage(
+    f.database as never,
+    f.storage,
+    tailorSession(),
+    "order-1",
+    "item-1",
+    approved.id,
+    "FABRIC",
+    "original",
+  );
+  assert.deepEqual(decidedImage.bytes, f.files.fabric.original.bytes);
+  assert.equal(f.state.transactions, 0);
+});
+
+test("retrieval rejects inconsistent decided-version metadata safely", async () => {
+  const cases: Array<{
+    label: string;
+    mutate: (f: Fixture) => void;
+    expected: number;
+  }> = [
+    {
+      label: "approved version without decision",
+      mutate: (f) => {
+        f.state.agreements[0].state = "APPROVED";
+      },
+      expected: 503,
+    },
+    {
+      label: "submitted version with decision",
+      mutate: (f) => {
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "REJECTED",
+          actorType: "CLIENT",
+          actorUserId: "client-1",
+          clientRelationshipId: "relationship-1",
+          reason: null,
+          decidedAt: STAMP,
+        });
+      },
+      expected: 503,
+    },
+    {
+      label: "decision outcome does not match version state",
+      mutate: (f) => {
+        f.state.agreements[0].state = "APPROVED";
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "REJECTED",
+          actorType: "CLIENT",
+          actorUserId: "client-1",
+          clientRelationshipId: "relationship-1",
+          reason: null,
+          decidedAt: STAMP,
+        });
+      },
+      expected: 503,
+    },
+    {
+      label: "approval with reason",
+      mutate: (f) => {
+        f.state.agreements[0].state = "APPROVED";
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "APPROVED",
+          actorType: "CLIENT",
+          actorUserId: "client-1",
+          clientRelationshipId: "relationship-1",
+          reason: "Not allowed.",
+          decidedAt: STAMP,
+        });
+      },
+      expected: 503,
+    },
+    {
+      label: "withdrawal without reason",
+      mutate: (f) => {
+        f.state.agreements[0].state = "WITHDRAWN";
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "WITHDRAWN",
+          actorType: "TAILOR",
+          actorUserId: "tailor-1",
+          clientRelationshipId: null,
+          reason: null,
+          decidedAt: STAMP,
+        });
+      },
+      expected: 503,
+    },
+    {
+      label: "decision actor type does not match outcome",
+      mutate: (f) => {
+        f.state.agreements[0].state = "WITHDRAWN";
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "WITHDRAWN",
+          actorType: "CLIENT",
+          actorUserId: "client-1",
+          clientRelationshipId: "relationship-1",
+          reason: "Invalid actor.",
+          decidedAt: STAMP,
+        });
+      },
+      expected: 503,
+    },
+    {
+      label: "effective pointer targets a rejected version",
+      mutate: (f) => {
+        f.state.agreements[0].state = "REJECTED";
+        f.state.decisions.push({
+          id: "decision-invalid",
+          agreementVersionId: f.state.agreements[0].id,
+          businessId: "business-1",
+          customerId: "customer-1",
+          orderId: "order-1",
+          clothingItemId: "item-1",
+          outcome: "REJECTED",
+          actorType: "CLIENT",
+          actorUserId: "client-1",
+          clientRelationshipId: "relationship-1",
+          reason: "Rejected.",
+          decidedAt: STAMP,
+        });
+        f.state.item!.effectiveAgreementVersionId = f.state.agreements[0].id;
+      },
+      expected: 503,
+    },
+  ];
+
+  for (const entry of cases) {
+    const f = createFixture();
+    entry.mutate(f);
+    await assert.rejects(
+      getItemAgreementVersion(
+        f.database as never,
+        tailorSession(),
+        "order-1",
+        "item-1",
+        "agreement-1",
+      ),
+      status(entry.expected),
+      entry.label,
+    );
+  }
 });
 
 test("client list and get return the same immutable snapshot inside the authorized relationship", async () => {
@@ -1364,11 +1733,10 @@ test("client authorization is revalidated after provider retrieval before bytes 
   );
 });
 
-test("relationship-scoped client retrieval lists only that relationship's submitted agreement profiles", async () => {
+test("relationship-scoped client retrieval lists only that relationship's agreement profiles", async () => {
   const f = createFixture();
   const base = f.state.agreements[0];
   f.state.agreements.push(
-    { ...base, id: "agreement-draft", state: "DRAFT" } as never,
     { ...base, id: "agreement-other-business", businessId: "business-2" } as never,
     { ...base, id: "agreement-other-customer", customerId: "customer-2" } as never,
   );

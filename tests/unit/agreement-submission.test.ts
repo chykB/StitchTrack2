@@ -67,7 +67,7 @@ type AgreementRow = {
   orderId: string;
   clothingItemId: string;
   version: number;
-  state: "SUBMITTED";
+  state: "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN";
   description: string;
   notes: string | null;
   fabricNotes: string | null;
@@ -304,7 +304,7 @@ function fixture(options: FixtureOptions = {}) {
       }: {
         where: {
           clothingItemId: string;
-          state?: "SUBMITTED";
+          state?: "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN";
         };
         orderBy?: { version: "desc" };
       }) => {
@@ -602,33 +602,32 @@ test("submission locks the item, snapshots exact terms and creates both image re
   assert.ok(f.calls.indexOf("agreementImage.createMany") > imageLockIndex);
 });
 
-test("submission allocates the next version under the lock", async () => {
-  const historical = agreementRow({
-    id: "agreement-older",
-    version: 3,
-    idempotencyKey: "older-" + "a".repeat(10),
-    state: "SUBMITTED",
-  });
-  // The Task 11 schema has only SUBMITTED; a non-SUBMITTED historical row models
-  // a later resolved version so version allocation can be exercised directly.
-  (historical as { state: string }).state = "RESOLVED";
-  const f = fixture({ agreements: [historical] });
-  const result = await submitAgreementVersion(
-    f.database as never,
-    identity(),
-    "order-1",
-    "item-1",
-    request(),
-  );
-  assert.equal(result.version, 4);
-  assert.equal(f.state.agreements.length, 2);
+test("submission allocates the next version after rejected or withdrawn agreements", async () => {
+  for (const state of ["REJECTED", "WITHDRAWN"] as const) {
+    const historical = agreementRow({
+      id: "agreement-" + state.toLowerCase(),
+      version: 3,
+      idempotencyKey: state.toLowerCase() + "-" + "a".repeat(10),
+      state,
+    });
+    const f = fixture({ agreements: [historical] });
+    const result = await submitAgreementVersion(
+      f.database as never,
+      identity(),
+      "order-1",
+      "item-1",
+      request(),
+    );
+    assert.equal(result.version, 4, state);
+    assert.equal(f.state.agreements.length, 2, state);
+  }
 
   const overflow = agreementRow({
     id: "agreement-max",
     version: 2147483647,
     idempotencyKey: "max-" + "a".repeat(12),
+    state: "REJECTED",
   });
-  (overflow as { state: string }).state = "RESOLVED";
   const atLimit = fixture({ agreements: [overflow] });
   await assert.rejects(
     submitAgreementVersion(atLimit.database as never, identity(), "order-1", "item-1", request()),
@@ -636,6 +635,45 @@ test("submission allocates the next version under the lock", async () => {
   );
   assert.equal(atLimit.state.agreements.length, 1);
   assert.equal(atLimit.state.images.length, 0);
+});
+
+test("submission is blocked after an approved agreement while its original retry stays idempotent", async () => {
+  const approved = agreementRow({
+    id: "agreement-approved",
+    version: 1,
+    state: "APPROVED",
+  });
+  const f = fixture({ agreements: [approved] });
+  await assert.rejects(
+    submitAgreementVersion(
+      f.database as never,
+      identity(),
+      "order-1",
+      "item-1",
+      request({ idempotencyKey: "new-" + "d".repeat(13) }),
+    ),
+    (error: unknown) =>
+      status(409)(error) &&
+      error instanceof RequestError &&
+      error.message ===
+        "This clothing item already has an approved agreement. Revisions require an amendment.",
+  );
+  assert.equal(f.state.agreements.length, 1);
+  assert.equal(f.state.agreements[0], approved);
+  assert.equal(f.state.images.length, 0);
+  assert.equal(f.writes.length, 0);
+
+  const retry = await submitAgreementVersion(
+    f.database as never,
+    identity(),
+    "order-1",
+    "item-1",
+    request(),
+  );
+  assert.equal(retry, approved);
+  assert.equal(f.state.agreements.length, 1);
+  assert.equal(f.state.images.length, 0);
+  assert.equal(f.writes.length, 0);
 });
 
 test("identical retry returns the original version before evaluating the edited draft", async () => {

@@ -40,6 +40,11 @@ export {
   readClientRelationshipAgreementImage,
   readItemAgreementImage,
 } from "./image-delivery.ts";
+export {
+  approveAgreementVersion,
+  rejectAgreementVersion,
+  withdrawAgreementVersion,
+} from "./decision.ts";
 
 type ReadinessDatabase = Pick<
   PrismaClient,
@@ -444,6 +449,19 @@ export async function submitAgreementVersion(
         throw new RequestError(
           409,
           "This clothing item already has a submitted agreement awaiting a decision.",
+        );
+      }
+
+      // Rejected and withdrawn versions may be revised and resubmitted, but an
+      // approved version blocks further submissions until Task 13 amendments.
+      const approved = await transaction.agreementVersion.findFirst({
+        where: { clothingItemId: item.id, state: "APPROVED" },
+        select: { id: true },
+      });
+      if (approved) {
+        throw new RequestError(
+          409,
+          "This clothing item already has an approved agreement. Revisions require an amendment.",
         );
       }
 

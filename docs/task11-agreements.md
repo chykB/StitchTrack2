@@ -171,3 +171,13 @@ This sub-task does not implement agreement submission services, HTTP endpoints,
 tailor or client screens, historical image delivery, approval, rejection,
 withdrawal, effective-version selection, amendments, change requests, or Task
 11C and subsequent tasks.
+
+## Subsequent implementation update
+
+Agreement approval, rejection, withdrawal, effective-version
+selection and decision history have been implemented and
+verified in Task 12.
+
+The earlier decision-related deferrals in this document reflect
+the Task 11 implementation checkpoint. Formal agreement
+amendments remain deferred to Task 13.

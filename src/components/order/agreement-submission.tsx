@@ -8,6 +8,7 @@ import type {
   AgreementRequirement,
   AgreementRequirementStatus,
 } from "@/modules/agreement/types";
+import type { AgreementSubmissionBlock } from "@/modules/agreement/decision-ui";
 import type { ImageAssetProfile } from "@/modules/image/types";
 import type { ClothingItemDetailProfile } from "@/modules/order/types";
 import { formatNaira } from "@/modules/order/format";
@@ -102,7 +103,7 @@ export function AgreementSubmission({
   item,
   images,
   timeZone,
-  hasSubmittedAgreement,
+  submissionBlock,
 }: {
   orderId: string;
   itemId: string;
@@ -110,7 +111,7 @@ export function AgreementSubmission({
   item: ClothingItemDetailProfile;
   images: ImageAssetProfile[];
   timeZone: string;
-  hasSubmittedAgreement: boolean;
+  submissionBlock: AgreementSubmissionBlock;
 }) {
   const router = useRouter();
   const ready = useHydrated();
@@ -121,7 +122,7 @@ export function AgreementSubmission({
   // idempotency values can never be reused after a draft or picture change.
   const reviewSignature = [
     detailSignature(item, readiness),
-    hasSubmittedAgreement ? "submitted" : "open",
+    submissionBlock ?? "open",
   ].join(":");
   // Kept only for the exact pending request. It survives uncertain network or
   // server failures so a retry can return the original committed version
@@ -138,7 +139,8 @@ export function AgreementSubmission({
   const [message, setMessage] = useState("");
   const [submittedHere, setSubmittedHere] = useState(false);
 
-  const blocked = hasSubmittedAgreement || submittedHere;
+  const effectiveBlock = submittedHere ? "pending" : submissionBlock;
+  const blocked = effectiveBlock !== null;
   const missing = REQUIREMENT_ORDER.filter(
     (requirement) => readiness.requirements[requirement] !== "SATISFIED",
   );
@@ -315,12 +317,21 @@ export function AgreementSubmission({
           role="status"
           className={readiness.ready ? workspace.status : workspace.errorText}
         >
-          {blocked
-            ? "This clothing item already has a submitted agreement version awaiting a decision and cannot be submitted again."
-            : readiness.ready
-              ? "This draft is ready to submit for client review."
-              : "This draft is not ready to submit. Resolve the missing or invalid requirements below."}
+          {effectiveBlock === "approved"
+            ? "This clothing item has an approved agreement and cannot be resubmitted until amendments are available."
+            : effectiveBlock === "pending"
+              ? "This clothing item already has a submitted agreement version awaiting a decision and cannot be submitted again."
+              : readiness.ready
+                ? "This draft is ready to submit for client review."
+                : "This draft is not ready to submit. Resolve the missing or invalid requirements below."}
         </p>
+        {effectiveBlock === "approved" && (
+          <p className={workspace.status} role="note">
+            Approved terms are locked. Further revisions to an approved agreement require an
+            amendment, which is not available yet. You can still edit draft values, but those
+            edits remain separate draft data and cannot be resubmitted after approval.
+          </p>
+        )}
         <p className={workspace.muted}>
           Advisory check for draft revision {readiness.revision}. The server revalidates every
           requirement and both current pictures again when you submit.
@@ -476,9 +487,11 @@ export function AgreementSubmission({
         >
           {busy
             ? "Submitting agreement..."
-            : blocked
-              ? "Agreement version submitted"
-              : "Submit agreement version"}
+            : effectiveBlock === "approved"
+              ? "Submission blocked after approval"
+              : effectiveBlock === "pending"
+                ? "Agreement version submitted"
+                : "Submit agreement version"}
         </button>
         {message && (
           <p

@@ -43,6 +43,101 @@
   color: var(--stitchtrack-color-on-surface);
 }
 
+.submittedBadge {
+  background: var(--stitchtrack-color-surface-variant);
+}
+
+.approvedBadge,
+.effectiveBadge {
+  border-color: var(--stitchtrack-color-primary);
+  background: var(--stitchtrack-color-primary-container);
+  color: var(--stitchtrack-color-on-primary-container);
+}
+
+.rejectedBadge {
+  border-color: var(--stitchtrack-color-error);
+  background: var(--stitchtrack-color-error-container);
+  color: var(--stitchtrack-color-on-error-container);
+}
+
+.withdrawnBadge {
+  border-color: var(--stitchtrack-color-warning);
+  background: var(--stitchtrack-color-warning-container);
+  color: var(--stitchtrack-color-on-warning-container);
+}
+
+.summary {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.summary h2,
+.summary h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  font-size: 0.95rem;
+}
+
+.confirmation input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 0.15rem;
+  accent-color: var(--stitchtrack-color-primary);
+}
+
+.confirmation input:focus-visible {
+  outline: 3px solid var(--stitchtrack-color-primary);
+  outline-offset: 3px;
+}
+
+.decisionPanel {
+  display: grid;
+  gap: 1rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--stitchtrack-color-outline-variant);
+  min-width: 0;
+}
+
+.decisionPanel h3,
+.decisionPanel h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.decisionPanel p {
+  margin: 0;
+}
+
+.decisionForm {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: 0.75rem;
+  background: var(--stitchtrack-color-surface-container-low);
+  min-width: 0;
+}
+
+.decisionForm h4 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
 .section {
   display: grid;
   gap: 0.75rem;

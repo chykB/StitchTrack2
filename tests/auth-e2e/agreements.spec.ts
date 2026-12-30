@@ -282,7 +282,7 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
   browser,
   request,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(480_000);
   const tailorEmail = `agreement-tailor-${randomUUID()}@example.invalid`;
   const password = "Synthetic-agreement-tailor-password-123";
   const businessName = "Synthetic agreement studio " + randomUUID().slice(0, 8);
@@ -1325,6 +1325,423 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
       }),
     ).toBeVisible();
 
+    const clientDecisionPath = (versionId: string) =>
+      "/api/client/relationships/" +
+      relationshipId +
+      "/agreements/" +
+      versionId +
+      "/decision";
+    const foreignDecisionPath = (versionId: string) =>
+      "/api/client/relationships/" +
+      foreignRelationshipId +
+      "/agreements/" +
+      versionId +
+      "/decision";
+    const withdrawalPath = (versionId: string) =>
+      "/api/orders/" +
+      orderId +
+      "/items/" +
+      itemId +
+      "/agreements/" +
+      versionId +
+      "/withdraw";
+    const statusSection = page.locator(
+      'section[aria-labelledby="item-agreement-status-heading"]',
+    );
+
+    // Pending client version shows status and hydrated guarded decision forms.
+    await expect(clientPage.locator("main")).toContainText(
+      "Awaiting client decision",
+    );
+    await expect(clientPage.locator("main")).toContainText(
+      "No effective agreement yet",
+    );
+    const approveForm = clientPage.getByRole("form", {
+      name: "Approve agreement version 1",
+    });
+    const rejectForm = clientPage.getByRole("form", {
+      name: "Reject agreement version 1",
+    });
+    await expect(approveForm).toHaveAttribute("method", "post");
+    await expect(approveForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(rejectForm).toHaveAttribute("method", "post");
+    await expect(rejectForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    const approveCheckbox = approveForm.getByRole("checkbox");
+    const approveButton = approveForm.getByRole("button");
+    await expect(approveCheckbox).toBeEnabled();
+    await expect(approveButton).toBeDisabled();
+    await approveCheckbox.check();
+    await expect(approveButton).toBeEnabled();
+    await approveCheckbox.uncheck();
+    await expect(approveButton).toBeDisabled();
+    await expect(
+      rejectForm.getByLabel("Rejection reason (optional)"),
+    ).toHaveAttribute("maxlength", "500");
+    await expect(rejectForm.getByRole("button")).toBeEnabled();
+
+    // Authorization: no session, a foreign relationship, or the wrong
+    // capability cannot record a decision or withdrawal.
+    const anonymousDecision = await request.post(
+      clientDecisionPath(agreementId),
+      { headers: { Origin: ORIGIN }, data: { decision: "APPROVED" } },
+    );
+    expect(anonymousDecision.status()).toBe(401);
+    const foreignDecision = await clientPage.request.post(
+      foreignDecisionPath(agreementId),
+      { headers: { Origin: ORIGIN }, data: { decision: "APPROVED" } },
+    );
+    expect(foreignDecision.status()).toBe(404);
+    const clientWithdrawal = await clientPage.request.post(
+      withdrawalPath(agreementId),
+      {
+        headers: { Origin: ORIGIN },
+        data: { reason: "A client must never withdraw an agreement." },
+      },
+    );
+    expect(clientWithdrawal.status()).toBe(403);
+    const tailorDecision = await page.request.post(
+      clientDecisionPath(agreementId),
+      { headers: { Origin: ORIGIN }, data: { decision: "APPROVED" } },
+    );
+    expect(tailorDecision.status()).toBe(403);
+    expect(await db.agreementDecision.count({ where: { orderId } })).toBe(0);
+
+    // Pre-hydration protection: with scripts disabled the client decision form
+    // remains inert and a native submit never reaches the decision endpoint.
+    const clientDecisionPosts: string[] = [];
+    clientPage.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/decision")) {
+        clientDecisionPosts.push(request.url());
+      }
+    });
+    const clientCdp = await clientPage.context().newCDPSession(clientPage);
+    await clientCdp.send("Emulation.setScriptExecutionDisabled", {
+      value: true,
+    });
+    await clientPage.reload();
+    const disabledDecisionForm = clientPage.getByRole("form", {
+      name: "Approve agreement version 1",
+      includeHidden: true,
+    });
+    await expect(disabledDecisionForm).toHaveAttribute("method", "post");
+    await expect(disabledDecisionForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      disabledDecisionForm.getByRole("checkbox", { includeHidden: true }),
+    ).toBeDisabled();
+    await expect(
+      disabledDecisionForm.getByRole("button", { includeHidden: true }),
+    ).toBeDisabled();
+    const disabledDecisionPost = await nativeSubmit(
+      clientPage,
+      disabledDecisionForm,
+    );
+    expect(disabledDecisionPost.method()).toBe("POST");
+    expect(new URL(disabledDecisionPost.url()).pathname).toBe(
+      "/client/relationships/" + relationshipId + "/agreements/" + agreementId,
+    );
+    expect(clientDecisionPosts).toEqual([]);
+    expect(await db.agreementDecision.count({ where: { orderId } })).toBe(0);
+    await clientCdp.send("Emulation.setScriptExecutionDisabled", {
+      value: false,
+    });
+    await clientPage.goto(
+      "/client/relationships/" + relationshipId + "/agreements/" + agreementId,
+    );
+
+    // Client rejection with an optional reason. The decided version becomes a
+    // read-only historical record with the reason visible to both parties.
+    await expect(rejectForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await rejectForm
+      .getByLabel("Rejection reason (optional)")
+      .fill("Please adjust the sleeve length before resubmission.");
+    await rejectForm.getByRole("button").click();
+    await expect(clientPage.locator("main")).toContainText(
+      "Rejected — awaiting revised submission",
+      { timeout: 30_000 },
+    );
+    await expect(clientPage.locator("main")).toContainText(
+      "Please adjust the sleeve length before resubmission.",
+    );
+    await expect(
+      clientPage.getByRole("form", { name: "Reject agreement version 1" }),
+    ).toHaveCount(0);
+    await expect(
+      clientPage.getByRole("form", { name: "Approve agreement version 1" }),
+    ).toHaveCount(0);
+    const rejectedRow = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: agreementId },
+    });
+    expect(rejectedRow.outcome).toBe("REJECTED");
+    expect(rejectedRow.actorType).toBe("CLIENT");
+    expect(rejectedRow.reason).toBe(
+      "Please adjust the sleeve length before resubmission.",
+    );
+    expect(rejectedRow.clientRelationshipId).toBe(relationshipId);
+    expect(
+      (
+        await db.agreementVersion.findUniqueOrThrow({
+          where: { id: agreementId },
+        })
+      ).state,
+    ).toBe("REJECTED");
+    const staleApproval = await clientPage.request.post(
+      clientDecisionPath(agreementId),
+      { headers: { Origin: ORIGIN }, data: { decision: "APPROVED" } },
+    );
+    expect(staleApproval.status()).toBe(409);
+    expect(await db.agreementDecision.count({ where: { orderId } })).toBe(1);
+
+    // Tailor sees the rejection reason and resubmits a revised version.
+    await page.goto(itemUrl);
+    await expect(statusSection).toContainText(
+      "Rejected — awaiting revised submission",
+    );
+    await expect(statusSection).toContainText("No effective agreement yet");
+    await expect(historySection).toContainText(
+      "Please adjust the sleeve length before resubmission.",
+    );
+    await expect(
+      page.getByRole("form", { name: "Withdraw agreement version 1" }),
+    ).toHaveCount(0);
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This draft is ready to submit for client review.",
+    );
+    await expect(agreementForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await agreementForm.getByRole("checkbox").check();
+    await expect(agreementForm.getByRole("button")).toBeEnabled();
+    await agreementForm.getByRole("button").click();
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 2",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    const version2 = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, version: 2 },
+    });
+    expect(version2.state).toBe("SUBMITTED");
+    expect(
+      await db.agreementDecision.count({
+        where: { agreementVersionId: version2.id },
+      }),
+    ).toBe(0);
+
+    // Tailor withdrawal pre-hydration: the form stays inert until hydration.
+    let releaseWithdrawalHydration!: () => void;
+    const withdrawalHydrationGate = new Promise<void>((resolve) => {
+      releaseWithdrawalHydration = resolve;
+    });
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await withdrawalHydrationGate;
+      await route.continue();
+    });
+    await page.goto(itemUrl, { waitUntil: "domcontentloaded" });
+    const delayedWithdrawalForm = page.getByRole("form", {
+      name: "Withdraw agreement version 2",
+    });
+    await expect(delayedWithdrawalForm).toHaveAttribute("method", "post");
+    await expect(delayedWithdrawalForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      delayedWithdrawalForm.getByLabel("Withdrawal reason"),
+    ).toBeDisabled();
+    await expect(delayedWithdrawalForm.getByRole("checkbox")).toBeDisabled();
+    await expect(delayedWithdrawalForm.getByRole("button")).toBeDisabled();
+    releaseWithdrawalHydration();
+    await expect(delayedWithdrawalForm).toHaveAttribute(
+      "aria-busy",
+      "false",
+      { timeout: 30_000 },
+    );
+    await page.unroute("**/_next/static/**/*.js");
+
+    // Tailor withdrawal requires a nonblank reason and explicit confirmation.
+    const withdrawalForm = page.getByRole("form", {
+      name: "Withdraw agreement version 2",
+    });
+    const withdrawalReason = withdrawalForm.getByLabel("Withdrawal reason");
+    const withdrawalConfirmation = withdrawalForm.getByRole("checkbox");
+    const withdrawButton = withdrawalForm.getByRole("button");
+    await expect(withdrawButton).toBeDisabled();
+    await withdrawalReason.fill("  Remeasuring customer before resubmission.  ");
+    await expect(withdrawButton).toBeDisabled();
+    await withdrawalConfirmation.check();
+    await expect(withdrawButton).toBeEnabled();
+    await withdrawButton.click();
+    const version2Article = historySection.locator("article").filter({
+      has: page.getByRole("heading", {
+        name: "Submitted agreement version 2",
+        exact: true,
+      }),
+    });
+    await expect(version2Article).toContainText("Withdrawn", {
+      timeout: 30_000,
+    });
+    await expect(version2Article).toContainText("Withdrawal reason");
+    await expect(version2Article).toContainText(
+      "Remeasuring customer before resubmission.",
+    );
+    await expect(
+      page.getByRole("form", { name: "Withdraw agreement version 2" }),
+    ).toHaveCount(0);
+    const withdrawnRow = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: version2.id },
+    });
+    expect(withdrawnRow.outcome).toBe("WITHDRAWN");
+    expect(withdrawnRow.actorType).toBe("TAILOR");
+    expect(withdrawnRow.clientRelationshipId).toBeNull();
+    expect(withdrawnRow.reason).toBe(
+      "Remeasuring customer before resubmission.",
+    );
+    expect(
+      (
+        await db.agreementVersion.findUniqueOrThrow({
+          where: { id: version2.id },
+        })
+      ).state,
+    ).toBe("WITHDRAWN");
+
+    // A withdrawn version can be revised and resubmitted as version 3.
+    await expect(statusSection).toContainText(
+      "Withdrawn — awaiting revised submission",
+    );
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This draft is ready to submit for client review.",
+    );
+    await expect(agreementForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await agreementForm.getByRole("checkbox").check();
+    await expect(agreementForm.getByRole("button")).toBeEnabled();
+    await agreementForm.getByRole("button").click();
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 3",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    const version3 = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, version: 3 },
+    });
+    expect(version3.state).toBe("SUBMITTED");
+
+    // Client sees all historical decisions, reasons and effective status, then
+    // approves version 3 with explicit confirmation.
+    await clientPage.goto("/client/relationships/" + relationshipId);
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText(`Submitted agreements for ${businessName}`);
+    await expect(clientPage.locator("main")).toContainText(
+      "Please adjust the sleeve length before resubmission.",
+    );
+    await expect(clientPage.locator("main")).toContainText(
+      "Remeasuring customer before resubmission.",
+    );
+    await clientPage
+      .getByRole("link", { name: "Open submitted agreement version 3 page" })
+      .click();
+    await expect(clientPage).toHaveURL(
+      new RegExp(
+        "/client/relationships/" +
+          relationshipId +
+          "/agreements/" +
+          version3.id +
+          "$",
+      ),
+    );
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText("Submitted agreement");
+    const approveForm3 = clientPage.getByRole("form", {
+      name: "Approve agreement version 3",
+    });
+    await expect(approveForm3).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    const approve3Checkbox = approveForm3.getByRole("checkbox");
+    const approve3Button = approveForm3.getByRole("button");
+    await expect(approve3Button).toBeDisabled();
+    await approve3Checkbox.check();
+    await expect(approve3Button).toBeEnabled();
+    await approve3Button.click();
+    await expect(clientPage.locator("main")).toContainText(
+      "The effective agreement is the approved version currently in force.",
+      { timeout: 30_000 },
+    );
+    const approvedArticle = clientPage.locator("main article");
+    await expect(approvedArticle).toContainText("Approved");
+    await expect(approvedArticle).toContainText("Effective agreement");
+    await expect(approvedArticle).toContainText("Decision record");
+    await expect(approvedArticle).toContainText("Client");
+    await expect(
+      clientPage.getByRole("form", { name: "Approve agreement version 3" }),
+    ).toHaveCount(0);
+    await expect(
+      clientPage.getByRole("form", { name: "Reject agreement version 3" }),
+    ).toHaveCount(0);
+    const approvedRow = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: version3.id },
+    });
+    expect(approvedRow.outcome).toBe("APPROVED");
+    expect(approvedRow.actorType).toBe("CLIENT");
+    expect(approvedRow.reason).toBeNull();
+    expect(approvedRow.clientRelationshipId).toBe(relationshipId);
+    expect(
+      (
+        await db.agreementVersion.findUniqueOrThrow({
+          where: { id: version3.id },
+        })
+      ).state,
+    ).toBe("APPROVED");
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version3.id);
+
+    // Approval makes version 3 effective and blocks resubmission with clear
+    // amendment guidance until Task 13.
+    await page.goto(itemUrl);
+    await expect(statusSection).toContainText("Approved");
+    await expect(statusSection).toContainText("Current effective version");
+    await expect(statusSection).toContainText(
+      "Version 3 (approved by client)",
+    );
+    await expect(readinessSection.getByRole("status")).toHaveText(
+      "This clothing item has an approved agreement and cannot be resubmitted until amendments are available.",
+    );
+    await expect(readinessSection).toContainText("Approved terms are locked.");
+    await expect(readinessSection).toContainText(
+      "amendment, which is not available yet.",
+    );
+    await expect(agreementForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(agreementForm.getByRole("checkbox")).toBeDisabled();
+    await expect(agreementForm.getByRole("button")).toHaveText(
+      "Submission blocked after approval",
+    );
+    await expect(agreementForm.getByRole("button")).toBeDisabled();
+    await expect(
+      page.getByRole("form", { name: "Withdraw agreement version 3" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("form", { name: "Withdraw agreement version 2" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("form", { name: "Withdraw agreement version 1" }),
+    ).toHaveCount(0);
+    await expect(historySection.locator("article")).toHaveCount(3);
+    await assertNoHorizontalOverflow(page);
+    await assertNoHorizontalOverflow(clientPage);
+
     // Revocation immediately removes all submitted agreement access while
     // keeping the response generic.
     await db.clientRelationship.update({
@@ -1364,6 +1781,15 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
     if (clientContext) await clientContext.close().catch(() => undefined);
     try {
       if (orderIds.size) {
+        // Clear the effective pointer and append-only decisions before
+        // deleting the referenced agreement versions and parent records.
+        await db.clothingItem.updateMany({
+          where: { orderId: { in: [...orderIds] } },
+          data: { effectiveAgreementVersionId: null },
+        });
+        await db.agreementDecision.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
         await db.agreementVersionImage.deleteMany({
           where: { orderId: { in: [...orderIds] } },
         });

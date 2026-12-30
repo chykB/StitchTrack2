@@ -19,9 +19,11 @@ const clientFiles = [
   "src/app/client/invite/page.tsx",
   "src/app/client/terms/page.tsx",
   "src/components/client/agreements.tsx",
+  "src/components/client/agreement-decision.tsx",
   "src/app/client/relationships/[relationshipId]/page.tsx",
   "src/app/client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
   "src/components/customer/customer-invitations.tsx",
+  "src/components/agreement/agreement-withdrawal.tsx",
 ];
 
 test("client UI files never persist sensitive values or inject raw HTML", () => {
@@ -281,4 +283,123 @@ test("client agreement views stay relationship-scoped, immutable and free of int
       assert.doesNotMatch(agreements, new RegExp(forbidden));
     }
   }
+});
+
+test("agreement decision and withdrawal forms stay inert before hydration and submit only POST requests", () => {
+  const decision = source("src/components/client/agreement-decision.tsx");
+  const withdrawal = source("src/components/agreement/agreement-withdrawal.tsx");
+
+  for (const component of [decision, withdrawal]) {
+    assert.match(component, /useHydrated\(\)/);
+    assert.match(component, /event\.preventDefault\(\)/);
+    assert.match(component, /method="post"/);
+    assert.match(component, /aria-busy=\{/);
+    assert.match(component, /method: "POST"/);
+    assert.doesNotMatch(component, /method:\s*"GET"/);
+    assert.doesNotMatch(component, /dangerouslySetInnerHTML|localStorage|sessionStorage/);
+    assert.doesNotMatch(component, /\bactorUserId\b|\bclientRelationshipId\b/);
+    // Every interactive control is disabled until hydration and while busy.
+    assert.match(component, /const disabled = !ready \|\|/);
+  }
+
+  const decisionForms = decision.match(/<form\b/g) ?? [];
+  assert.equal(decisionForms.length, 2);
+  assert.equal(decision.match(/method="post"/g)?.length, 2);
+  assert.equal(decision.match(/aria-busy=\{!ready \|\| busy !== null\}/g)?.length, 2);
+  assert.match(decision, /\/api\/client\/relationships\//);
+  assert.match(decision, /\/decision"/);
+  assert.match(decision, /clientDecisionPayload\(decision, reason\)/);
+  assert.match(decision, /decision === "APPROVED" && !approvalConfirmed/);
+  assert.match(decision, /type="checkbox"/);
+  assert.match(decision, /required/);
+  assert.match(decision, /name="reason"/);
+  assert.match(decision, /maxLength=\{AGREEMENT_DECISION_REASON_MAX\}/);
+  assert.match(decision, /validateDecisionReason\(reason, false\)/);
+  assert.match(decision, /disabled=\{disabled \|\| !approvalConfirmed\}/);
+  assert.match(decision, /disabled=\{disabled\}/);
+  assert.match(decision, /submitting\.current/);
+  assert.match(decision, /response\.status === 401[\s\S]*\/client\/login/);
+  assert.match(decision, /response\.status === 403[\s\S]*router\.refresh\(\)/);
+  assert.match(decision, /response\.status === 404[\s\S]*router\.refresh\(\)/);
+  assert.match(decision, /response\.status === 409[\s\S]*router\.refresh\(\)/);
+  assert.match(decision, /Retry safely/);
+  assert.match(decision, /router\.refresh\(\)/);
+
+  const withdrawalForms = withdrawal.match(/<form\b/g) ?? [];
+  assert.equal(withdrawalForms.length, 1);
+  assert.match(withdrawal, /\/withdraw"/);
+  assert.match(withdrawal, /withdrawalPayload\(reason\)/);
+  assert.match(withdrawal, /validateDecisionReason\(reason, true\)/);
+  assert.match(withdrawal, /name="reason"/);
+  assert.match(withdrawal, /maxLength=\{AGREEMENT_DECISION_REASON_MAX\}/);
+  assert.match(withdrawal, /disabled=\{disabled \|\| !confirmed \|\| reason\.trim\(\)\.length === 0\}/);
+  assert.match(withdrawal, /type="checkbox"/);
+  assert.match(withdrawal, /response\.status === 401[\s\S]*\/auth\/login/);
+  assert.match(withdrawal, /response\.status === 409[\s\S]*router\.refresh\(\)/);
+  assert.match(withdrawal, /Retry safely/);
+  assert.match(withdrawal, /router\.refresh\(\)/);
+});
+
+test("agreement UI distinguishes drafts, pending versions, terminal decisions and effective agreements", () => {
+  const details = source("src/components/agreement/agreement-version-details.tsx");
+  const summary = source("src/components/agreement/agreement-status-summary.tsx");
+  const agreements = source("src/components/client/agreements.tsx");
+  const tailorPage = source(
+    "src/app/workspace/orders/[id]/items/[itemId]/page.tsx",
+  );
+  const submission = source("src/components/order/agreement-submission.tsx");
+  const ui = source("src/modules/agreement/decision-ui.ts");
+
+  // Decided versions remain read-only; the client decision form is rendered
+  // only for an undecided pending version in the detail page.
+  assert.match(agreements, /canClientDecide\(agreement\) \?/);
+  assert.match(agreements, /<ClientAgreementDecision/);
+  assert.match(agreements, /headingLevel="h2"/);
+  assert.match(details, /agreementStateLabel\(agreement\.state\)/);
+  assert.match(details, /agreement\.effective/);
+  assert.match(details, /Effective agreement/);
+  assert.match(details, /Decision record/);
+  assert.match(details, /Rejection reason/);
+  assert.match(details, /Withdrawal reason/);
+  assert.match(details, /agreementActorLabel\(decision\.actorType\)/);
+
+  // Shared status summary reports state, effective version, decision date and
+  // the latest visible reason without exposing internal identifiers.
+  assert.match(summary, /agreementStatusLabel\(summary\.status\)/);
+  assert.match(summary, /Current effective version/);
+  assert.match(summary, /Latest decision date/);
+  assert.match(summary, /summary\.latestDecision/);
+  assert.match(summary, /decision\.reason/);
+  for (const file of [summary, details, ui]) {
+    assert.doesNotMatch(file, /actorUserId|clientRelationshipId/);
+  }
+
+  // Tailor workspace shows status, allows withdrawal only while pending, and
+  // keeps decided versions read-only.
+  assert.match(tailorPage, /agreementSubmissionBlock\(agreementVersions\)/);
+  assert.match(tailorPage, /<AgreementStatusSummary/);
+  assert.match(tailorPage, /<TailorAgreementWithdrawal/);
+  assert.match(tailorPage, /canTailorWithdraw\(agreement\) \?/);
+  assert.match(tailorPage, /submissionBlock=\{submissionBlock\}/);
+  assert.match(tailorPage, /Editable draft/);
+
+  // Resubmission after rejection/withdrawal is allowed, while approval blocks
+  // resubmission with explicit Task 13 amendment guidance.
+  assert.match(ui, /export function agreementSubmissionBlock/);
+  assert.match(ui, /return "approved"/);
+  assert.match(ui, /return "pending"/);
+  assert.match(
+    submission,
+    /This clothing item has an approved agreement and cannot be resubmitted until amendments are available\./,
+  );
+  assert.match(
+    submission,
+    /Approved terms are locked\. Further revisions to an approved agreement require an\s+amendment, which is not available yet\./,
+  );
+  assert.match(
+    submission,
+    /This clothing item already has a submitted agreement version awaiting a decision and cannot be submitted again\./,
+  );
+  assert.match(submission, /Submission blocked after approval/);
+  assert.match(submission, /effectiveBlock === "approved"/);
 });
