@@ -230,6 +230,23 @@
   opacity: .6;
 }
 
+.historyGroup {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
+  min-width: 0;
+}
+
+.historyGroup h3,
+.historyGroup h4,
+.historyGroup h5 {
+  margin: 0;
+}
+
+.historyGroup h3 {
+  font-size: 1rem;
+}
+
 .agreementSubmission {
   display: grid;
   gap: 1.5rem;
@@ -298,6 +315,61 @@
 .confirmation input:focus-visible {
   outline: 3px solid var(--stitchtrack-color-primary);
   outline-offset: 3px;
+}
+
+.requestActions {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.prepareAction {
+  justify-self: start;
+  max-width: 100%;
+  text-align: center;
+}
+
+.requestActions p {
+  margin: 0;
+}
+
+.amendmentGuide {
+  display: grid;
+  gap: .5rem;
+  margin: 1rem 0;
+  padding: 1rem 1.25rem;
+  border-left: 3px solid var(--stitchtrack-color-primary);
+  border-radius: .5rem;
+  background: var(--stitchtrack-color-surface);
+  min-width: 0;
+}
+
+.amendmentGuide h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.amendmentGuide ol {
+  display: grid;
+  gap: .5rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.amendmentGuide li {
+  overflow-wrap: anywhere;
+}
+
+.amendmentGuide a {
+  color: var(--stitchtrack-color-primary);
+}
+
+.nextStep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  margin-top: 1.25rem;
 }
 
 @media (max-width: 640px) {

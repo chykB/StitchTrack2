@@ -20,10 +20,14 @@ const clientFiles = [
   "src/app/client/terms/page.tsx",
   "src/components/client/agreements.tsx",
   "src/components/client/agreement-decision.tsx",
+  "src/components/client/change-request.tsx",
   "src/app/client/relationships/[relationshipId]/page.tsx",
   "src/app/client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
   "src/components/customer/customer-invitations.tsx",
   "src/components/agreement/agreement-withdrawal.tsx",
+  "src/components/agreement/agreement-change-requests.tsx",
+  "src/components/agreement/change-request-decline.tsx",
+  "src/components/order/agreement-amendment.tsx",
 ];
 
 test("client UI files never persist sensitive values or inject raw HTML", () => {
@@ -255,11 +259,12 @@ test("client agreement views stay relationship-scoped, immutable and free of int
     /"\/client\/relationships\/" \+\s*encodeURIComponent\(relationship\.relationshipId\)/,
   );
   assert.match(relationshipPage, /loadClientPortal\(database, session\)/);
-  assert.match(relationshipPage, /listClientRelationshipAgreementVersions/);
+  assert.match(relationshipPage, /getClientRelationshipAgreementHistory/);
   assert.match(relationshipPage, /<ClientTermsGate terms=\{state\.terms\} \/>/);
   assert.match(relationshipPage, /<ClientAgreementUnavailable \/>/);
   assert.match(detailPage, /loadClientPortal\(database, session\)/);
   assert.match(detailPage, /getClientRelationshipAgreementVersion/);
+  assert.match(detailPage, /getClientAgreementHistory/);
   assert.match(detailPage, /<ClientTermsGate terms=\{state\.terms\} \/>/);
   assert.match(detailPage, /<ClientAgreementUnavailable \/>/);
   assert.match(agreements, /<AgreementVersionDetails/);
@@ -379,7 +384,7 @@ test("agreement UI distinguishes drafts, pending versions, terminal decisions an
   assert.match(tailorPage, /agreementSubmissionBlock\(agreementVersions\)/);
   assert.match(tailorPage, /<AgreementStatusSummary/);
   assert.match(tailorPage, /<TailorAgreementWithdrawal/);
-  assert.match(tailorPage, /canTailorWithdraw\(agreement\) \?/);
+  assert.match(tailorPage, /canTailorWithdraw\(pending\) \?/);
   assert.match(tailorPage, /submissionBlock=\{submissionBlock\}/);
   assert.match(tailorPage, /Editable draft/);
 
@@ -390,11 +395,11 @@ test("agreement UI distinguishes drafts, pending versions, terminal decisions an
   assert.match(ui, /return "pending"/);
   assert.match(
     submission,
-    /This clothing item has an approved agreement and cannot be resubmitted until amendments are available\./,
+    /This clothing item has an approved agreement and cannot be resubmitted as an initial submission\. Use the amendment section to propose changes to the effective agreement\./,
   );
   assert.match(
     submission,
-    /Approved terms are locked\. Further revisions to an approved agreement require an\s+amendment, which is not available yet\./,
+    /Further revisions to an approved agreement require an\s+amendment submitted from the amendment section below\./,
   );
   assert.match(
     submission,
@@ -402,4 +407,203 @@ test("agreement UI distinguishes drafts, pending versions, terminal decisions an
   );
   assert.match(submission, /Submission blocked after approval/);
   assert.match(submission, /effectiveBlock === "approved"/);
+});
+
+test("Task 13E agreement amendment and change request forms stay inert before hydration and submit only POST requests", () => {
+  const clientRequests = source("src/components/client/change-request.tsx");
+  const decline = source("src/components/agreement/change-request-decline.tsx");
+  const amendment = source("src/components/order/agreement-amendment.tsx");
+
+  for (const component of [clientRequests, decline, amendment]) {
+    assert.match(component, /"use client"/);
+    assert.match(component, /useHydrated\(\)/);
+    assert.match(component, /event\.preventDefault\(\)/);
+    assert.match(component, /method="post"/);
+    assert.match(component, /aria-busy=\{/);
+    assert.match(component, /method: "POST"/);
+    assert.doesNotMatch(component, /method:\s*"GET"/);
+    assert.doesNotMatch(component, /dangerouslySetInnerHTML|localStorage|sessionStorage/);
+    assert.match(component, /submitting\.current/);
+    assert.match(component, /Retry safely/);
+    assert.match(component, /router\.refresh\(\)/);
+  }
+
+  const createForms = clientRequests.match(/<form\b/g) ?? [];
+  assert.equal(createForms.length, 2);
+  assert.equal(clientRequests.match(/method="post"/g)?.length, 2);
+  assert.equal(clientRequests.match(/aria-busy=\{!ready \|\| busy\}/g)?.length, 2);
+  assert.match(clientRequests, /\/api\/client\/relationships\//);
+  assert.match(clientRequests, /\/change-requests"/);
+  assert.match(clientRequests, /\/withdraw"/);
+  assert.match(clientRequests, /maxLength=\{AGREEMENT_CHANGE_TEXT_MAX\}/);
+  assert.match(clientRequests, /validateChangeRequestMessage\(message\)/);
+  assert.match(clientRequests, /changeRequestCreatePayload\(message, idempotencyKey\)/);
+  assert.match(clientRequests, /changeRequestWithdrawalPayload\(\)/);
+  assert.match(clientRequests, /const disabled = !ready \|\| busy \|\| finished;/);
+  assert.match(clientRequests, /response\.status === 401[\s\S]*\/client\/login/);
+  assert.match(clientRequests, /response\.status === 403[\s\S]*router\.refresh\(\)/);
+  assert.match(clientRequests, /response\.status === 409[\s\S]*router\.refresh\(\)/);
+  assert.match(clientRequests, /type="checkbox"/);
+  assert.match(clientRequests, /required/);
+  assert.match(clientRequests, /idempotencyKey/);
+  assert.match(clientRequests, /same request will not create a duplicate/);
+
+  const declineForms = decline.match(/<form\b/g) ?? [];
+  assert.equal(declineForms.length, 1);
+  assert.equal(decline.match(/method="post"/g)?.length, 1);
+  assert.match(decline, /\/change-requests\//);
+  assert.match(decline, /\/decline"/);
+  assert.match(decline, /changeRequestDeclinePayload\(reason\)/);
+  assert.match(decline, /validateChangeRequestDeclineReason\(reason\)/);
+  assert.match(decline, /maxLength=\{AGREEMENT_CHANGE_TEXT_MAX\}/);
+  assert.match(decline, /name="reason"/);
+  assert.match(decline, /const disabled = !ready \|\| busy \|\| finished;/);
+  assert.match(decline, /response\.status === 401[\s\S]*\/auth\/login/);
+  assert.match(decline, /response\.status === 409[\s\S]*router\.refresh\(\)/);
+
+  const amendmentForms = amendment.match(/<form\b/g) ?? [];
+  assert.equal(amendmentForms.length, 1);
+  assert.equal(amendment.match(/method="post"/g)?.length, 1);
+  assert.match(amendment, /\/api\/orders\//);
+  assert.match(amendment, /\/amendments"/);
+  assert.match(amendment, /maxLength=\{AGREEMENT_CHANGE_TEXT_MAX\}/);
+  assert.match(amendment, /validateAmendmentReason\(reason\)/);
+  assert.match(amendment, /amendmentSubmissionPayload\(\{/);
+  assert.match(amendment, /expectedRevision: readiness\.revision/);
+  assert.match(amendment, /expectedFabricAssetId: readiness\.fabricAssetId/);
+  assert.match(amendment, /expectedStyleAssetId: readiness\.styleAssetId/);
+  assert.match(amendment, /expectedEffectiveAgreementVersionId: effective\.id/);
+  assert.match(amendment, /changeRequestId: linkedRequestId/);
+  assert.match(amendment, /changedAgreementTerms\(/);
+  assert.match(amendment, /changedTerms\.length === 0/);
+  assert.match(amendment, /readiness\.effectivePictureChanges/);
+  const amendmentUi = source("src/modules/agreement/amendment-ui.ts");
+  assert.match(amendmentUi, /pictureChanges\.fabric/);
+  assert.match(amendmentUi, /pictureChanges\.style/);
+  assert.doesNotMatch(amendmentUi, /sameImageFile|left\.bytes === right\.bytes/);
+  assert.match(amendment, /name="reason"/);
+  assert.match(amendment, /name="changeRequestId"/);
+  assert.match(amendment, /type="checkbox"/);
+  assert.match(amendment, /const disabled = !ready \|\| busy \|\| effectiveBlock !== null;/);
+  assert.match(amendment, /response\.status === 401[\s\S]*\/auth\/login/);
+  assert.match(amendment, /response\.status === 409[\s\S]*router\.refresh\(\)/);
+  assert.match(amendment, /idempotencyKey/);
+  assert.match(amendment, /same request will not create a duplicate/);
+});
+
+test("Task 13E tailor and client views load allowlisted history and keep drafts private", () => {
+  const clientRelationshipPage = source(
+    "src/app/client/relationships/[relationshipId]/page.tsx",
+  );
+  const clientDetailPage = source(
+    "src/app/client/relationships/[relationshipId]/agreements/[agreementId]/page.tsx",
+  );
+  const agreements = source("src/components/client/agreements.tsx");
+  const tailorPage = source(
+    "src/app/workspace/orders/[id]/items/[itemId]/page.tsx",
+  );
+  const changeRequests = source(
+    "src/components/agreement/agreement-change-requests.tsx",
+  );
+  const summary = source("src/components/agreement/agreement-status-summary.tsx");
+  const details = source("src/components/agreement/agreement-version-details.tsx");
+
+  assert.match(clientRelationshipPage, /getClientRelationshipAgreementHistory\(/);
+  assert.match(clientDetailPage, /getClientAgreementHistory\(/);
+  assert.doesNotMatch(clientRelationshipPage, /getClientRelationshipAgreementHistory[\s\S]*draft/i);
+  assert.match(agreements, /effectiveAgreement\(group\.versions\)/);
+  assert.match(agreements, /pendingAgreement\(group\.versions\)/);
+  assert.match(agreements, /Effective agreement/);
+  assert.match(agreements, /Pending amendment/);
+  assert.match(agreements, /Historical agreement versions/);
+  assert.match(agreements, /<ClientChangeRequestForm/);
+  assert.match(agreements, /<ClientChangeRequestWithdrawal/);
+  assert.match(agreements, /canClientWithdrawChangeRequest\(request, group\.amendments\)/);
+  assert.match(agreements, /canClientRequestChanges\(group\.versions\)/);
+  assert.match(agreements, /<AgreementChangeRequestList/);
+
+  assert.match(tailorPage, /getItemAgreementHistory\(/);
+  assert.match(tailorPage, /effectiveAgreement\(agreementVersions\)/);
+  assert.match(tailorPage, /pendingAgreement\(agreementVersions\)/);
+  assert.match(tailorPage, /agreementAmendmentBlock\(agreementVersions\)/);
+  assert.match(tailorPage, /eligibleChangeRequestsForAmendment\(/);
+  assert.match(tailorPage, /<AgreementAmendment/);
+  assert.match(tailorPage, /<AgreementChangeRequestList/);
+  assert.match(tailorPage, /<ChangeRequestDecline/);
+  assert.match(tailorPage, /canTailorDeclineChangeRequest\(request, amendments\)/);
+  assert.match(tailorPage, /Effective agreement/);
+  assert.match(tailorPage, /Pending amendment proposal/);
+  assert.match(tailorPage, /Historical agreement versions/);
+  assert.match(tailorPage, /changeRequests=\{changeRequests\}/);
+  assert.match(tailorPage, /amendments=\{amendments\}/);
+
+  assert.match(changeRequests, /changeRequestStatusLabel\(request\.status\)/);
+  assert.match(changeRequests, /amendmentStatusLabel\(amendment\.status\)/);
+  assert.match(changeRequests, /Decline reason/);
+  assert.match(changeRequests, /resolutionReason/);
+  assert.match(changeRequests, /Linked amendment attempts/);
+  assert.match(summary, /summarizeChangeRequestStatuses\(changeRequests\)/);
+  assert.match(summary, /Pending amendment reason/);
+  assert.match(details, /Amendment reason/);
+  assert.match(details, /Base version replaced/);
+  assert.match(details, /agreement\.amendment\.baseVersion/);
+
+  for (const file of [agreements, changeRequests, summary, details]) {
+    assert.doesNotMatch(
+      file,
+      /actorUserId|requestFingerprint|submittedByUserId|recordedByUserId|resolvedByUserId/,
+    );
+  }
+});
+
+test("Task 13E amendment preparation links guide the tailor through the existing draft editor", () => {
+  const tailorPage = source(
+    "src/app/workspace/orders/[id]/items/[itemId]/page.tsx",
+  );
+  const amendment = source("src/components/order/agreement-amendment.tsx");
+  const form = source("src/components/order/clothing-item-form.tsx");
+  const orderStyles = source("src/components/order/order.module.css");
+  const amendmentUi = source("src/modules/agreement/amendment-ui.ts");
+
+  // Eligible open requests link directly to the existing draft section while
+  // keeping the selected request in the URL, and no second editor is created.
+  assert.match(tailorPage, /searchParams/);
+  assert.match(tailorPage, /selectedChangeRequestForAmendment\(/);
+  assert.match(tailorPage, /initialSelectedRequestId=\{initialSelectedRequestId\}/);
+  assert.match(tailorPage, /amendmentPreparationHref\(profile\.id, detail\.id, request\.id\)/);
+  assert.match(tailorPage, /canPrepareAmendmentForRequest\(request, amendments, amendmentBlock\)/);
+  assert.match(tailorPage, /Prepare amendment/);
+  assert.match(tailorPage, /Update the draft, save your changes, then review and submit the amendment\./);
+  assert.match(tailorPage, /id="edit-item-heading"/);
+  assert.match(amendmentUi, /#edit-item-heading/);
+  assert.match(tailorPage, /Record a new measurement version/);
+  assert.match(tailorPage, /measurementHistoryHref/);
+  assert.match(tailorPage, /Review and submit amendment/);
+  assert.match(tailorPage, /effective approved agreement/);
+  assert.equal(tailorPage.match(/<ClothingItemForm\b/g)?.length, 1);
+  assert.equal(tailorPage.match(/<AgreementAmendment\b/g)?.length, 1);
+  assert.match(orderStyles, /\.requestActions\s*\{/);
+  assert.match(orderStyles, /\.amendmentGuide\s*\{/);
+  assert.match(orderStyles, /\.nextStep\s*\{/);
+
+  // Existing draft editor explains each editable draft term and how to record
+  // new measurements without implying saved versions can be edited.
+  assert.match(form, /Choose a saved measurement version for this customer\./);
+  assert.match(form, /record a new version in the customer&apos;s measurement\s+history first/);
+  assert.match(form, /Choose the proposed delivery date\./);
+  assert.match(form, /This is a draft proposed\s+price only\./);
+
+  // The amendment form keeps the initial selection in sync with the URL and
+  // preserves manual selections across refreshes with unchanged query input.
+  assert.match(amendment, /initialSelectedRequestId\?: string \| null/);
+  assert.match(amendment, /const incomingSelection = initialSelectedRequestId \?\? "";/);
+  assert.match(amendment, /if \(selection\.incoming !== incomingSelection\)/);
+  assert.match(amendment, /value=\{linkedRequestId \?\? ""\}/);
+  assert.match(amendment, /stays selected when you save draft changes or replace pictures/);
+  assert.match(amendment, /tailor-initiated amendment/);
+  assert.match(amendment, /Edit draft terms or replace pictures/);
+  assert.match(amendment, /#edit-item-heading/);
+  assert.match(amendment, /Review and submit the amendment/);
+  assert.match(amendment, /Effective agreement version \{effective\.version\} remains in force/);
+  assert.match(amendment, /Changes from effective agreement version \{effective\.version\}/);
 });

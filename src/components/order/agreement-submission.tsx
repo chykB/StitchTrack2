@@ -3,12 +3,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useHydrated } from "@/lib/use-hydrated";
-import type {
-  AgreementDraftReadiness,
-  AgreementRequirement,
-  AgreementRequirementStatus,
-} from "@/modules/agreement/types";
+import type { AgreementDraftReadiness } from "@/modules/agreement/types";
 import type { AgreementSubmissionBlock } from "@/modules/agreement/decision-ui";
+import {
+  AGREEMENT_REQUIREMENT_COPY,
+  AGREEMENT_REQUIREMENT_ORDER,
+  agreementRequirementStatusLabel,
+} from "@/modules/agreement/readiness-ui";
 import type { ImageAssetProfile } from "@/modules/image/types";
 import type { ClothingItemDetailProfile } from "@/modules/order/types";
 import { formatNaira } from "@/modules/order/format";
@@ -16,51 +17,6 @@ import { formatMeasurementDate } from "@/modules/measurement/format";
 import { MEASUREMENT_UNIT_LABELS } from "@/modules/measurement/validation";
 import workspace from "@/components/business/workspace.module.css";
 import styles from "./order.module.css";
-
-const REQUIREMENT_ORDER: AgreementRequirement[] = [
-  "description",
-  "measurementVersion",
-  "fabricImage",
-  "styleImage",
-  "price",
-  "deliveryDate",
-];
-
-const REQUIREMENT_COPY: Record<
-  AgreementRequirement,
-  { label: string; help: string }
-> = {
-  description: {
-    label: "Description",
-    help: "Enter a valid clothing item description.",
-  },
-  measurementVersion: {
-    label: "Measurement version",
-    help: "Select a saved customer measurement version with at least one entry.",
-  },
-  fabricImage: {
-    label: "Fabric picture",
-    help: "Upload the required fabric picture and wait for it to be confirmed.",
-  },
-  styleImage: {
-    label: "Style picture",
-    help: "Upload the required style picture and wait for it to be confirmed.",
-  },
-  price: {
-    label: "Proposed price",
-    help: "Enter a valid positive proposed price with up to two decimal places.",
-  },
-  deliveryDate: {
-    label: "Proposed delivery date",
-    help: "Enter a valid calendar delivery date.",
-  },
-};
-
-function statusLabel(status: AgreementRequirementStatus) {
-  if (status === "SATISFIED") return "Ready";
-  if (status === "MISSING") return "Missing";
-  return "Invalid";
-}
 
 function newIdempotencyKey() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -141,7 +97,7 @@ export function AgreementSubmission({
 
   const effectiveBlock = submittedHere ? "pending" : submissionBlock;
   const blocked = effectiveBlock !== null;
-  const missing = REQUIREMENT_ORDER.filter(
+  const missing = AGREEMENT_REQUIREMENT_ORDER.filter(
     (requirement) => readiness.requirements[requirement] !== "SATISFIED",
   );
   const unit = item.measurementVersion
@@ -318,7 +274,7 @@ export function AgreementSubmission({
           className={readiness.ready ? workspace.status : workspace.errorText}
         >
           {effectiveBlock === "approved"
-            ? "This clothing item has an approved agreement and cannot be resubmitted until amendments are available."
+            ? "This clothing item has an approved agreement and cannot be resubmitted as an initial submission. Use the amendment section to propose changes to the effective agreement."
             : effectiveBlock === "pending"
               ? "This clothing item already has a submitted agreement version awaiting a decision and cannot be submitted again."
               : readiness.ready
@@ -328,8 +284,9 @@ export function AgreementSubmission({
         {effectiveBlock === "approved" && (
           <p className={workspace.status} role="note">
             Approved terms are locked. Further revisions to an approved agreement require an
-            amendment, which is not available yet. You can still edit draft values, but those
-            edits remain separate draft data and cannot be resubmitted after approval.
+            amendment submitted from the amendment section below. You can still edit draft values,
+            but those edits remain separate draft data and cannot be resubmitted as an initial
+            submission after approval.
           </p>
         )}
         <p className={workspace.muted}>
@@ -337,9 +294,9 @@ export function AgreementSubmission({
           requirement and both current pictures again when you submit.
         </p>
         <ul className={styles.requirementList} aria-label="Agreement readiness requirements">
-          {REQUIREMENT_ORDER.map((requirement) => {
+          {AGREEMENT_REQUIREMENT_ORDER.map((requirement) => {
             const status = readiness.requirements[requirement];
-            const copy = REQUIREMENT_COPY[requirement];
+            const copy = AGREEMENT_REQUIREMENT_COPY[requirement];
             return (
               <li key={requirement} className={styles.requirementItem}>
                 <span className={styles.requirementName}>{copy.label}:</span>{" "}
@@ -350,7 +307,7 @@ export function AgreementSubmission({
                       : styles.requirementMissing
                   }
                 >
-                  {statusLabel(status)}
+                  {agreementRequirementStatusLabel(status)}
                 </span>
                 {status !== "SATISFIED" && (
                   <span className={workspace.muted}> {copy.help}</span>

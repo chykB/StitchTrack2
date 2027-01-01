@@ -5,8 +5,8 @@ import { RequestError } from "@/lib/request";
 import { getRequestSession } from "@/modules/auth/session";
 import { loadClientPortal } from "@/modules/client-auth/portal";
 import {
+  getClientAgreementHistory,
   getClientRelationshipAgreementVersion,
-  listClientAgreementVersions,
 } from "@/modules/agreement/service";
 import {
   ClientNoAccess,
@@ -61,7 +61,7 @@ export default async function ClientAgreementDetailsPage({
       if (!relationship) return <ClientAgreementUnavailable />;
 
       let agreement;
-      let itemAgreements;
+      let history;
       try {
         agreement = await getClientRelationshipAgreementVersion(
           database,
@@ -69,7 +69,7 @@ export default async function ClientAgreementDetailsPage({
           relationship.relationshipId,
           agreementId,
         );
-        itemAgreements = await listClientAgreementVersions(
+        history = await getClientAgreementHistory(
           database,
           session,
           relationship.relationshipId,
@@ -98,7 +98,7 @@ export default async function ClientAgreementDetailsPage({
             authorizedAt: relationship.authorizedAt.toISOString(),
           }}
           agreement={agreement}
-          itemAgreements={itemAgreements}
+          history={history}
         />
       );
     }

@@ -66,6 +66,7 @@ function ImagePanel({
   busy,
   ready,
   blocked,
+  waiting,
   baseUrl,
   onUpload,
 }: {
@@ -74,15 +75,16 @@ function ImagePanel({
   busy: boolean;
   ready: boolean;
   blocked: boolean;
+  waiting: boolean;
   baseUrl: string;
-  onUpload: (kind: ImageKindValue, file: File, expectedAssetId: string | null) => Promise<void>;
+  onUpload: (kind: ImageKindValue, file: File, expectedAssetId: string | null) => Promise<boolean>;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const label = KIND_LABELS[kind];
   const inputId = "item-" + kind.toLowerCase() + "-picture";
   const hintId = inputId + "-hint";
   const [selected, setSelected] = useState<string>("");
-  const inert = !ready || busy || blocked;
+  const inert = !ready || busy || blocked || waiting;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,8 +95,8 @@ function ImagePanel({
       return;
     }
     setSelected("");
-    await onUpload(kind, file, image?.assetId ?? null);
-    if (fileInput.current) fileInput.current.value = "";
+    const started = await onUpload(kind, file, image?.assetId ?? null);
+    if (started && fileInput.current) fileInput.current.value = "";
   }
 
   return (
@@ -269,18 +271,18 @@ export function ClothingItemImages({
     setMessage(body?.error || "The picture upload could not be confirmed. Try again.");
   }
 
-  async function upload(kind: ImageKindValue, file: File, expectedAssetId: string | null) {
-    if (!ready || busyKind) return;
+  async function upload(kind: ImageKindValue, file: File, expectedAssetId: string | null): Promise<boolean> {
+    if (!ready || busyKind) return false;
     resetMessage();
     if (file.size === 0) {
       setFailed(true);
       setMessage("Choose a picture that is not empty.");
-      return;
+      return false;
     }
     if (file.size > maxInputBytes) {
       setFailed(true);
       setMessage("The picture is larger than the 3 MB limit. Choose a smaller picture.");
-      return;
+      return false;
     }
 
     const signature = [file.name, file.size, file.lastModified].join(":");
@@ -307,40 +309,40 @@ export function ClothingItemImages({
       if (response.status === 401) {
         router.push("/auth/login");
         router.refresh();
-        return;
+        return true;
       }
       if (response.status === 403) {
         setFailed(true);
         setMessage("This request is not permitted. Verify your email and try again.");
-        return;
+        return true;
       }
       if (response.status === 404) {
         setFailed(true);
         setMessage("This order or clothing item is no longer available.");
-        return;
+        return true;
       }
       if (response.status === 409) {
         setFailed(true);
         setMessage(body?.error || "This picture changed while you were uploading. Reload and try again.");
         await loadState().catch(() => undefined);
-        return;
+        return true;
       }
       if (response.status === 400 || response.status === 413) {
         setFailed(true);
         setMessage(body?.error || "Check the picture format and size, then try again.");
-        return;
+        return true;
       }
       if (response.status === 502) {
         delete attempts.current[kind];
         setFailed(true);
         setMessage(operation ? operationMessage(operation) : "The private picture service could not store the picture.");
         await loadState().catch(() => undefined);
-        return;
+        return true;
       }
       if (!operation) {
         setFailed(true);
         setMessage("The picture upload did not return a confirmation. Check the status before uploading again.");
-        return;
+        return true;
       }
 
       if (operation.state === "ATTACHED") {
@@ -349,7 +351,7 @@ export function ClothingItemImages({
         setMessage(KIND_LABELS[kind] + " picture saved.");
         await loadState();
         router.refresh();
-        return;
+        return true;
       }
       if (operation.state === "SUPERSEDED") {
         delete attempts.current[kind];
@@ -357,7 +359,7 @@ export function ClothingItemImages({
         setMessage("Another change replaced this picture first. The current picture is shown.");
         await loadState();
         router.refresh();
-        return;
+        return true;
       }
       if (operation.state === "FAILED") {
         // A definitive rejection is safe to retry with a fresh upload key.
@@ -365,7 +367,7 @@ export function ClothingItemImages({
         setFailed(true);
         setMessage(operationMessage(operation));
         await loadState().catch(() => undefined);
-        return;
+        return true;
       }
 
       // Durable work remains. Keep the idempotency key and let the user perform
@@ -383,6 +385,7 @@ export function ClothingItemImages({
     } finally {
       setBusyKind(null);
     }
+    return true;
   }
 
   async function checkStatus(operation: ImageOperationProfile) {
@@ -422,6 +425,7 @@ export function ClothingItemImages({
           busy={busyKind === "FABRIC"}
           ready={ready}
           blocked={pendingKinds.has("FABRIC") && busyKind !== "FABRIC"}
+          waiting={busyKind !== null && busyKind !== "FABRIC"}
           baseUrl={baseUrl}
           onUpload={upload}
         />
@@ -431,6 +435,7 @@ export function ClothingItemImages({
           busy={busyKind === "STYLE"}
           ready={ready}
           blocked={pendingKinds.has("STYLE") && busyKind !== "STYLE"}
+          waiting={busyKind !== null && busyKind !== "STYLE"}
           baseUrl={baseUrl}
           onUpload={upload}
         />

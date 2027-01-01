@@ -18,7 +18,8 @@
 }
 
 .header h2,
-.header h3 {
+.header h3,
+.header h4 {
   margin: 0;
   font-size: 1.1rem;
 }
@@ -66,6 +67,107 @@
   color: var(--stitchtrack-color-on-warning-container);
 }
 
+.openBadge {
+  background: var(--stitchtrack-color-surface);
+}
+
+.changeRequests {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.changeRequests h2,
+.changeRequests h3,
+.changeRequests h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.changeRequestList {
+  display: grid;
+  gap: 0.85rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.changeRequestItem {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: 0.75rem;
+  background: var(--stitchtrack-color-surface-container-low);
+  min-width: 0;
+}
+
+.requestMessage {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.requestDetails {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+
+.requestDetails dt {
+  font-weight: 600;
+}
+
+.requestDetails dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.linkedAmendments {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--stitchtrack-color-outline-variant);
+}
+
+.linkedAmendmentsTitle {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.linkedAmendments ul {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.termComparison {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.inlineAction {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--stitchtrack-color-outline-variant);
+  min-width: 0;
+}
+
+.inlineAction h3,
+.inlineAction h4 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.inlineAction p {
+  margin: 0;
+}
+
 .summary {
   display: grid;
   gap: 0.75rem;
@@ -107,7 +209,8 @@
 }
 
 .decisionPanel h3,
-.decisionPanel h4 {
+.decisionPanel h4,
+.decisionPanel h5 {
   margin: 0;
   font-size: 1rem;
 }
@@ -145,7 +248,8 @@
 }
 
 .section h3,
-.section h4 {
+.section h4,
+.section h5 {
   margin: 0;
   font-size: 1rem;
 }
@@ -213,7 +317,8 @@
   min-width: 0;
 }
 
-.imagePanel h4 {
+.imagePanel h4,
+.imagePanel h5 {
   margin: 0;
   font-size: 0.95rem;
 }
@@ -237,13 +342,15 @@
 
 @media (max-width: 640px) {
   .termList,
-  .entries {
+  .entries,
+  .requestDetails {
     grid-template-columns: 1fr;
     gap: 0.2rem;
   }
 
   .termList dd,
-  .entries dd {
+  .entries dd,
+  .requestDetails dd {
     margin-bottom: 0.5rem;
   }
 }

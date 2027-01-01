@@ -11,18 +11,31 @@ import { privateDeliveryHeaders } from "../image/handler.ts";
 import type { ImageStorage } from "../image/service.ts";
 import {
   approveAgreementVersion,
+  createClientAgreementChangeRequest,
+  declineAgreementChangeRequest,
   getAgreementDraftReadiness,
+  getClientAgreementHistory,
+  getClientRelationshipAgreementHistory,
   getClientRelationshipAgreementVersion,
+  getItemAgreementHistory,
   getItemAgreementVersion,
   listClientRelationshipAgreementVersions,
   listItemAgreementVersions,
   readClientRelationshipAgreementImage,
   readItemAgreementImage,
   rejectAgreementVersion,
+  submitAgreementAmendment,
   submitAgreementVersion,
   withdrawAgreementVersion,
+  withdrawClientAgreementChangeRequest,
 } from "./service.ts";
-import { parseAgreementClientDecisionRequest } from "./validation.ts";
+import {
+  parseAgreementAmendmentSubmission,
+  parseAgreementChangeRequestDecline,
+  parseAgreementChangeRequestHttpCreate,
+  parseAgreementChangeRequestWithdrawal,
+  parseAgreementClientDecisionRequest,
+} from "./validation.ts";
 
 export type AgreementHttpDatabase = Pick<
   PrismaClient,
@@ -34,6 +47,8 @@ export type AgreementHttpDatabase = Pick<
   | "agreementVersion"
   | "agreementVersionImage"
   | "agreementDecision"
+  | "agreementChangeRequest"
+  | "agreementAmendment"
   | "session"
   | "user"
   | "verifiedEmail"
@@ -88,6 +103,10 @@ async function readAgreementJsonBody(request: Request) {
   } catch {
     throw new RequestError(400, "Send a valid JSON agreement request.");
   }
+}
+
+function refreshedAgreementRecordUnavailable() {
+  return new RequestError(503, "A stored agreement record is unavailable.");
 }
 
 export function handleItemAgreementReadinessRequest(
@@ -355,5 +374,199 @@ export function handleClientAgreementImageRequest(
       status: 200,
       headers: privateDeliveryHeaders(image.contentType, image.bytes.length, image.filename),
     });
+  }, true);
+}
+
+export function handleItemChangeRequestsRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  orderId: string,
+  itemId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "GET") return json({ error: "Method not allowed." }, 405);
+    rejectQuery(new URL(request.url));
+
+    const session = await dependencies.session(request.headers);
+    requireTailorCapability(session);
+    const history = await getItemAgreementHistory(
+      dependencies.database(),
+      session,
+      orderId,
+      itemId,
+    );
+    return json({ history });
+  });
+}
+
+export function handleItemChangeRequestDeclineRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  orderId: string,
+  itemId: string,
+  requestId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+    rejectQuery(new URL(request.url));
+    if (!isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireTailorCapability(session);
+    const decline = parseAgreementChangeRequestDecline(
+      await readAgreementJsonBody(request),
+    );
+    const database = dependencies.database();
+    const resolved = await declineAgreementChangeRequest(
+      database,
+      session,
+      orderId,
+      itemId,
+      requestId,
+      decline,
+    );
+    const history = await getItemAgreementHistory(
+      database,
+      session,
+      resolved.orderId,
+      resolved.clothingItemId,
+    );
+    const changeRequest = history.changeRequests.find(
+      (entry) => entry.id === resolved.id,
+    );
+    if (!changeRequest) throw refreshedAgreementRecordUnavailable();
+    return json({ changeRequest });
+  });
+}
+
+export function handleItemAmendmentsRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  orderId: string,
+  itemId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+    rejectQuery(new URL(request.url));
+    if (!isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireTailorCapability(session);
+    const input = parseAgreementAmendmentSubmission(
+      await readAgreementJsonBody(request),
+    );
+    const database = dependencies.database();
+    const submitted = await submitAgreementAmendment(
+      database,
+      session,
+      orderId,
+      itemId,
+      input,
+    );
+    const history = await getItemAgreementHistory(database, session, orderId, itemId);
+    const amendment = history.amendments.find(
+      (entry) => entry.agreementVersionId === submitted.id,
+    );
+    const agreement = history.versions.find((entry) => entry.id === submitted.id);
+    if (!amendment || !agreement) throw refreshedAgreementRecordUnavailable();
+    return json({ amendment, agreement }, 201);
+  });
+}
+
+export function handleClientChangeRequestsRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  relationshipId: string,
+) {
+  return guarded(async () => {
+    const method = request.method;
+    if (method !== "GET" && method !== "POST") {
+      return json({ error: "Method not allowed." }, 405, true);
+    }
+    rejectQuery(new URL(request.url));
+    if (method === "POST" && !isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireClientCapability(session);
+    const database = dependencies.database();
+
+    if (method === "GET") {
+      const history = await getClientRelationshipAgreementHistory(
+        database,
+        session,
+        relationshipId,
+      );
+      return json({ history }, 200, true);
+    }
+
+    const input = parseAgreementChangeRequestHttpCreate(
+      await readAgreementJsonBody(request),
+    );
+    const created = await createClientAgreementChangeRequest(
+      database,
+      session,
+      relationshipId,
+      input.orderId,
+      input.itemId,
+      { message: input.message, idempotencyKey: input.idempotencyKey },
+    );
+    const history = await getClientAgreementHistory(
+      database,
+      session,
+      relationshipId,
+      input.orderId,
+      input.itemId,
+    );
+    const changeRequest = history.changeRequests.find(
+      (entry) => entry.id === created.id,
+    );
+    if (!changeRequest) throw refreshedAgreementRecordUnavailable();
+    return json({ changeRequest }, 201, true);
+  }, true);
+}
+
+export function handleClientChangeRequestWithdrawalRequest(
+  request: Request,
+  dependencies: AgreementHttpDependencies,
+  relationshipId: string,
+  requestId: string,
+) {
+  return guarded(async () => {
+    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, true);
+    rejectQuery(new URL(request.url));
+    if (!isSameOriginMutation(request, dependencies.origin)) {
+      throw new RequestError(403, "Request origin is not permitted.");
+    }
+
+    const session = await dependencies.session(request.headers);
+    requireClientCapability(session);
+    const input = await readAgreementJsonBody(request);
+    parseAgreementChangeRequestWithdrawal(input);
+    const database = dependencies.database();
+    const resolved = await withdrawClientAgreementChangeRequest(
+      database,
+      session,
+      relationshipId,
+      requestId,
+      input,
+    );
+    const history = await getClientAgreementHistory(
+      database,
+      session,
+      relationshipId,
+      resolved.orderId,
+      resolved.clothingItemId,
+    );
+    const changeRequest = history.changeRequests.find(
+      (entry) => entry.id === resolved.id,
+    );
+    if (!changeRequest) throw refreshedAgreementRecordUnavailable();
+    return json({ changeRequest }, 200, true);
   }, true);
 }

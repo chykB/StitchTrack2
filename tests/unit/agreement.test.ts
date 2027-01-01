@@ -34,6 +34,7 @@ type ClothingItemRow = {
   price: Prisma.Decimal | null;
   deliveryDate: Date | null;
   measurementVersionId: string | null;
+  effectiveAgreementVersionId: string | null;
   revision: number;
   createdAt: Date;
   updatedAt: Date;
@@ -51,6 +52,7 @@ function clothingItem(overrides: Partial<ClothingItemRow> = {}): ClothingItemRow
     price: new Prisma.Decimal("125.50"),
     deliveryDate: new Date("2030-01-15T00:00:00.000Z"),
     measurementVersionId: "measurement-1",
+    effectiveAgreementVersionId: null,
     revision: 4,
     createdAt: stamp,
     updatedAt: stamp,
@@ -110,6 +112,16 @@ type DatabaseOverrides = {
   fabric?: ImagePointerRow | null;
   style?: ImagePointerRow | null;
   uploadLookup?: () => Promise<unknown>;
+  effectiveImages?: Array<{ kind: ImageKind; assetId: string }> | Error;
+  effectiveImagesLookup?: (args: {
+    where: {
+      agreementVersionId: string;
+      businessId: string;
+      orderId: string;
+      clothingItemId: string;
+    };
+    select: { kind: true; assetId: true };
+  }) => Promise<Array<{ kind: ImageKind; assetId: string }>>;
 };
 
 function database(overrides: DatabaseOverrides = {}) {
@@ -125,6 +137,13 @@ function database(overrides: DatabaseOverrides = {}) {
     overrides.fabric === undefined ? imagePointer("FABRIC", "asset-fabric") : overrides.fabric;
   const style =
     overrides.style === undefined ? imagePointer("STYLE", "asset-style") : overrides.style;
+  const effectiveImages =
+    overrides.effectiveImages === undefined
+      ? [
+          { kind: "FABRIC" as const, assetId: "asset-fabric" },
+          { kind: "STYLE" as const, assetId: "asset-style" },
+        ]
+      : overrides.effectiveImages;
   return {
     business: { findUnique: async () => business },
     order: { findFirst: async () => order },
@@ -135,6 +154,14 @@ function database(overrides: DatabaseOverrides = {}) {
     clothingItemImage: {
       findUnique: async (args: { where: { clothingItemId_kind: { kind: ImageKind } } }) =>
         args.where.clothingItemId_kind.kind === "FABRIC" ? fabric : style,
+    },
+    agreementVersionImage: {
+      findMany:
+        overrides.effectiveImagesLookup ??
+        (async () => {
+          if (effectiveImages instanceof Error) throw effectiveImages;
+          return effectiveImages;
+        }),
     },
     imageUploadOperation: {
       findFirst: overrides.uploadLookup ?? (async () => null),
@@ -151,6 +178,7 @@ test("readiness reports satisfied requirements, revision and committed image ass
     ready: true,
     fabricAssetId: "asset-fabric",
     styleAssetId: "asset-style",
+    effectivePictureChanges: null,
     requirements: {
       description: "SATISFIED",
       measurementVersion: "SATISFIED",
@@ -159,6 +187,94 @@ test("readiness reports satisfied requirements, revision and committed image ass
       price: "SATISFIED",
       deliveryDate: "SATISFIED",
     },
+  });
+});
+
+test("readiness compares draft pictures with the effective agreement by exact asset identity", async () => {
+  let compared: unknown = null;
+  const matching = await getAgreementDraftReadiness(
+    database({
+      item: clothingItem({ effectiveAgreementVersionId: "agreement-1" }),
+      effectiveImagesLookup: async (args) => {
+        compared = args;
+        return [
+          { kind: "FABRIC", assetId: "asset-fabric" },
+          { kind: "STYLE", assetId: "asset-style" },
+        ];
+      },
+    }) as never,
+    identity(),
+    "order-1",
+    "item-1",
+  );
+  assert.deepEqual(compared, {
+    where: {
+      agreementVersionId: "agreement-1",
+      businessId: "business-1",
+      orderId: "order-1",
+      clothingItemId: "item-1",
+    },
+    select: { kind: true, assetId: true },
+  });
+  assert.deepEqual(matching.effectivePictureChanges, {
+    fabric: false,
+    style: false,
+  });
+
+  // Replacing a picture with a different asset is detected by asset identity
+  // even when its format, dimensions and file size match the effective picture.
+  const replacement = imagePointer("FABRIC", "replacement-fabric-asset");
+  const changed = await getAgreementDraftReadiness(
+    database({
+      item: clothingItem({ effectiveAgreementVersionId: "agreement-1" }),
+      fabric: replacement,
+    }) as never,
+    identity(),
+    "order-1",
+    "item-1",
+  );
+  assert.deepEqual(changed.effectivePictureChanges, {
+    fabric: true,
+    style: false,
+  });
+  assert.equal(JSON.stringify(changed).includes('"asset-fabric"'), false);
+
+  // Incomplete draft pictures or missing effective picture evidence are
+  // conservatively reported as changes so the service remains the authority.
+  for (const images of [
+    [{ kind: "FABRIC" as const, assetId: "asset-fabric" }],
+    [
+      { kind: "FABRIC" as const, assetId: "asset-fabric" },
+      { kind: "STYLE" as const, assetId: "asset-style" },
+      { kind: "STYLE" as const, assetId: "asset-style" },
+    ],
+  ]) {
+    const malformed = await getAgreementDraftReadiness(
+      database({
+        item: clothingItem({ effectiveAgreementVersionId: "agreement-1" }),
+        effectiveImages: images,
+      }) as never,
+      identity(),
+      "order-1",
+      "item-1",
+    );
+    assert.deepEqual(malformed.effectivePictureChanges, {
+      fabric: true,
+      style: true,
+    });
+  }
+  const missingDraft = await getAgreementDraftReadiness(
+    database({
+      item: clothingItem({ effectiveAgreementVersionId: "agreement-1" }),
+      fabric: null,
+    }) as never,
+    identity(),
+    "order-1",
+    "item-1",
+  );
+  assert.deepEqual(missingDraft.effectivePictureChanges, {
+    fabric: true,
+    style: false,
   });
 });
 

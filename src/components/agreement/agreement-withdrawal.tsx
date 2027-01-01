@@ -38,7 +38,7 @@ export function TailorAgreementWithdrawal({
   itemId: string;
   agreementId: string;
   version: number;
-  headingLevel?: "h3" | "h4";
+  headingLevel?: "h3" | "h4" | "h5";
 }) {
   const router = useRouter();
   const ready = useHydrated();

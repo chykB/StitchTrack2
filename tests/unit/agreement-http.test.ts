@@ -396,6 +396,12 @@ function createFixture() {
       },
     },
     agreementVersionImage: {
+      findMany: async ({ where }: { where: Record<string, unknown> }) => {
+        state.calls.push("agreementVersionImage.findMany");
+        return state.agreementImages
+          .filter((image) => matchesWhere(image, where))
+          .map((image) => ({ kind: image.kind, assetId: image.assetId }));
+      },
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         state.calls.push("agreementVersionImage.findFirst");
         const row = state.agreementImages.find((image) =>
@@ -514,6 +520,7 @@ test("tailor readiness endpoint returns the advisory draft state with no-store",
       ready: true,
       fabricAssetId: "asset-fabric",
       styleAssetId: "asset-style",
+      effectivePictureChanges: null,
       requirements: {
         description: "SATISFIED",
         measurementVersion: "SATISFIED",
@@ -543,6 +550,59 @@ test("tailor readiness endpoint returns the advisory draft state with no-store",
   );
   assert.equal(method.status, 405);
   assert.equal(method.headers.get("cache-control"), "no-store");
+});
+
+test("tailor readiness reports exact picture changes against the effective agreement without exposing asset IDs", async () => {
+  const f = createFixture();
+  f.state.item.effectiveAgreementVersionId = f.state.agreement.id;
+  const unchanged = await handleItemAgreementReadinessRequest(
+    getRequest("/api/orders/order-1/items/item-1/agreement/readiness"),
+    f.dependencies,
+    "order-1",
+    "item-1",
+  );
+  assert.equal(unchanged.status, 200);
+  const unchangedBody = (await unchanged.json()) as {
+    readiness: { effectivePictureChanges: { fabric: boolean; style: boolean } };
+  };
+  assert.deepEqual(unchangedBody.readiness.effectivePictureChanges, {
+    fabric: false,
+    style: false,
+  });
+
+  const replacement = {
+    ...f.state.pointers.FABRIC,
+    assetId: "replacement-fabric-asset",
+    asset: {
+      ...f.state.pointers.FABRIC.asset,
+      id: "replacement-fabric-asset",
+    },
+  };
+  f.state.pointers.FABRIC = replacement;
+  const changed = await handleItemAgreementReadinessRequest(
+    getRequest("/api/orders/order-1/items/item-1/agreement/readiness"),
+    f.dependencies,
+    "order-1",
+    "item-1",
+  );
+  assert.equal(changed.status, 200);
+  const changedBody = await changed.json();
+  assert.deepEqual(
+    (changedBody as { readiness: { effectivePictureChanges: unknown } }).readiness
+      .effectivePictureChanges,
+    { fabric: true, style: false },
+  );
+  const serialized = JSON.stringify(changedBody);
+  // The replaced effective picture asset ID stays server-side. The unchanged
+  // style draft ID matches the existing readiness concurrency token field.
+  assert.equal(serialized.includes(f.state.agreementImages[0].assetId), false);
+  assert.deepEqual(
+    Object.keys(
+      (changedBody as { readiness: { effectivePictureChanges: object } }).readiness
+        .effectivePictureChanges,
+    ).sort(),
+    ["fabric", "style"],
+  );
 });
 
 test("tailor agreement list and detail return only strict allowlisted profiles", async () => {

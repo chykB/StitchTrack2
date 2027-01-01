@@ -14,16 +14,29 @@ import {
 } from "./authorization.ts";
 import { requireClientRelationship } from "../client-auth/authorization.ts";
 import type {
+  AgreementAmendmentProfile,
+  AgreementAmendmentStatus,
+  AgreementAmendmentSummary,
+  AgreementChangeRequestProfile,
+  AgreementChangeRequestStateValue,
+  AgreementChangeRequestStatus,
   AgreementDecisionActorTypeValue,
   AgreementDecisionOutcomeValue,
   AgreementDecisionProfile,
+  AgreementHistoryProfile,
   AgreementImageDescriptor,
   AgreementVersionProfile,
   AgreementVersionStateValue,
 } from "./types.ts";
 
-type TailorReadDatabase = TailorAgreementDatabase & Pick<PrismaClient, "agreementVersion">;
-type ClientReadDatabase = ClientAgreementDatabase & Pick<PrismaClient, "agreementVersion">;
+type TailorVersionReadDatabase = TailorAgreementDatabase &
+  Pick<PrismaClient, "agreementVersion">;
+type ClientVersionReadDatabase = ClientAgreementDatabase &
+  Pick<PrismaClient, "agreementVersion">;
+type TailorReadDatabase = TailorVersionReadDatabase &
+  Pick<PrismaClient, "agreementChangeRequest" | "agreementAmendment">;
+type ClientReadDatabase = ClientVersionReadDatabase &
+  Pick<PrismaClient, "agreementChangeRequest" | "agreementAmendment">;
 
 // Explicit field allowlist for immutable submitted terms and historical
 // references. Draft values, idempotency metadata, request fingerprints, current
@@ -80,6 +93,29 @@ const AGREEMENT_VERSION_SELECT = {
       decidedAt: true,
     },
   },
+  amendment: {
+    select: {
+      businessId: true,
+      customerId: true,
+      orderId: true,
+      clothingItemId: true,
+      agreementVersionId: true,
+      baseAgreementVersionId: true,
+      changeRequestId: true,
+      reason: true,
+      baseAgreementVersion: {
+        select: {
+          id: true,
+          businessId: true,
+          customerId: true,
+          orderId: true,
+          clothingItemId: true,
+          version: true,
+          state: true,
+        },
+      },
+    },
+  },
   images: {
     select: {
       agreementVersionId: true,
@@ -115,6 +151,78 @@ type AgreementVersionRow = Prisma.AgreementVersionGetPayload<{
 }>;
 
 type AgreementImageRow = AgreementVersionRow["images"][number];
+
+const CHANGE_REQUEST_SELECT = {
+  id: true,
+  businessId: true,
+  customerId: true,
+  orderId: true,
+  clothingItemId: true,
+  effectiveAgreementVersionId: true,
+  message: true,
+  state: true,
+  resolutionReason: true,
+  resolvedAt: true,
+  createdAt: true,
+} as const;
+
+type AgreementChangeRequestRow = Prisma.AgreementChangeRequestGetPayload<{
+  select: typeof CHANGE_REQUEST_SELECT;
+}>;
+
+const AMENDMENT_SELECT = {
+  id: true,
+  businessId: true,
+  customerId: true,
+  orderId: true,
+  clothingItemId: true,
+  agreementVersionId: true,
+  baseAgreementVersionId: true,
+  changeRequestId: true,
+  reason: true,
+  createdAt: true,
+  agreementVersion: {
+    select: {
+      id: true,
+      businessId: true,
+      customerId: true,
+      orderId: true,
+      clothingItemId: true,
+      version: true,
+      state: true,
+      clothingItem: {
+        select: {
+          id: true,
+          orderId: true,
+          customerId: true,
+          effectiveAgreementVersionId: true,
+        },
+      },
+    },
+  },
+  baseAgreementVersion: {
+    select: {
+      id: true,
+      businessId: true,
+      customerId: true,
+      orderId: true,
+      clothingItemId: true,
+      version: true,
+      state: true,
+    },
+  },
+} as const;
+
+type AgreementAmendmentRow = Prisma.AgreementAmendmentGetPayload<{
+  select: typeof AMENDMENT_SELECT;
+}>;
+
+type HistoryAccessScope = {
+  businessId: string;
+  customerId: string;
+  orderId?: string;
+  clothingItemId?: string;
+};
 
 function unavailableRecord() {
   return new RequestError(503, "A stored agreement record is unavailable.");
@@ -227,6 +335,37 @@ function agreementDecisionProfile(
   };
 }
 
+function agreementAmendmentSummary(
+  version: AgreementVersionRow,
+  scope: AgreementScope,
+): AgreementAmendmentSummary | null {
+  const amendment = version.amendment;
+  if (!amendment) return null;
+  const base = amendment.baseAgreementVersion;
+  if (
+    amendment.businessId !== scope.businessId ||
+    amendment.customerId !== scope.customerId ||
+    amendment.orderId !== scope.orderId ||
+    amendment.clothingItemId !== scope.clothingItemId ||
+    amendment.agreementVersionId !== version.id ||
+    !base ||
+    base.id !== amendment.baseAgreementVersionId ||
+    base.businessId !== scope.businessId ||
+    base.customerId !== scope.customerId ||
+    base.orderId !== scope.orderId ||
+    base.clothingItemId !== scope.clothingItemId ||
+    base.state !== "APPROVED" ||
+    !validDecisionReason(amendment.reason)
+  ) {
+    throw unavailableRecord();
+  }
+  return {
+    reason: amendment.reason,
+    baseVersion: base.version,
+    changeRequestId: amendment.changeRequestId,
+  };
+}
+
 function agreementVersionProfile(
   version: AgreementVersionRow,
   scope: AgreementScope,
@@ -266,6 +405,7 @@ function agreementVersionProfile(
   if (effective && (version.state !== "APPROVED" || decision?.outcome !== "APPROVED")) {
     throw unavailableRecord();
   }
+  const amendment = agreementAmendmentSummary(version, scope);
 
   const fabricRows = version.images.filter((row) => row.kind === "FABRIC");
   const styleRows = version.images.filter((row) => row.kind === "STYLE");
@@ -301,6 +441,7 @@ function agreementVersionProfile(
     },
     images: { fabric, style },
     decision,
+    ...(amendment ? { amendment } : {}),
     submittedAt: version.submittedAt.toISOString(),
   };
 }
@@ -341,7 +482,7 @@ async function readScopedAgreementVersion(
 }
 
 export async function listItemAgreementVersions(
-  database: TailorReadDatabase,
+  database: TailorVersionReadDatabase,
   session: VerifiedSessionInput,
   orderId: string,
   itemId: string,
@@ -351,7 +492,7 @@ export async function listItemAgreementVersions(
 }
 
 export async function getItemAgreementVersion(
-  database: TailorReadDatabase,
+  database: TailorVersionReadDatabase,
   session: VerifiedSessionInput,
   orderId: string,
   itemId: string,
@@ -362,7 +503,7 @@ export async function getItemAgreementVersion(
 }
 
 export async function listClientAgreementVersions(
-  database: ClientReadDatabase,
+  database: ClientVersionReadDatabase,
   session: VerifiedSessionInput,
   relationshipId: string,
   orderId: string,
@@ -379,7 +520,7 @@ export async function listClientAgreementVersions(
 }
 
 export async function getClientAgreementVersion(
-  database: ClientReadDatabase,
+  database: ClientVersionReadDatabase,
   session: VerifiedSessionInput,
   relationshipId: string,
   orderId: string,
@@ -401,27 +542,36 @@ export async function getClientAgreementVersion(
 // constrained by the relationship's exact business and customer scope; no
 // relationship, order or item identifier from another client or business can
 // enter the result set.
-export async function listClientRelationshipAgreementVersions(
-  database: ClientReadDatabase,
-  session: VerifiedSessionInput,
-  relationshipId: string,
+async function listRelationshipAgreementVersions(
+  database: Pick<PrismaClient, "agreementVersion">,
+  businessId: string,
+  customerId: string,
 ): Promise<AgreementVersionProfile[]> {
-  const { relationship } = await requireClientRelationship(database, session, relationshipId);
   const versions = await database.agreementVersion.findMany({
-    where: {
-      businessId: relationship.businessId,
-      customerId: relationship.customerId,
-    },
+    where: { businessId, customerId },
     orderBy: [{ submittedAt: "desc" }, { version: "desc" }, { id: "desc" }],
     select: AGREEMENT_VERSION_SELECT,
   });
   return versions.map((version) =>
     agreementVersionProfile(version, {
-      businessId: relationship.businessId,
-      customerId: relationship.customerId,
+      businessId,
+      customerId,
       orderId: version.orderId,
       clothingItemId: version.clothingItemId,
     }),
+  );
+}
+
+export async function listClientRelationshipAgreementVersions(
+  database: ClientVersionReadDatabase,
+  session: VerifiedSessionInput,
+  relationshipId: string,
+): Promise<AgreementVersionProfile[]> {
+  const { relationship } = await requireClientRelationship(database, session, relationshipId);
+  return listRelationshipAgreementVersions(
+    database,
+    relationship.businessId,
+    relationship.customerId,
   );
 }
 
@@ -431,7 +581,7 @@ export async function listClientRelationshipAgreementVersions(
 // relationship's exact business/customer scope, then re-read through the
 // existing item-scoped retrieval boundary.
 export async function getClientRelationshipAgreementVersion(
-  database: ClientReadDatabase,
+  database: ClientVersionReadDatabase,
   session: VerifiedSessionInput,
   relationshipId: string,
   versionId: string,
@@ -454,5 +604,277 @@ export async function getClientRelationshipAgreementVersion(
     target.orderId,
     target.clothingItemId,
     authorizedVersionId,
+  );
+}
+
+const CHANGE_REQUEST_STATES: readonly AgreementChangeRequestStateValue[] = [
+  "OPEN",
+  "DECLINED",
+  "WITHDRAWN",
+];
+
+function isoTimestamp(value: Date): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw unavailableRecord();
+  return date.toISOString();
+}
+
+function matchesHistoryAccessScope(
+  row: { businessId: string; customerId: string; orderId: string; clothingItemId: string },
+  scope: HistoryAccessScope,
+): boolean {
+  return (
+    row.businessId === scope.businessId &&
+    row.customerId === scope.customerId &&
+    (scope.orderId === undefined || row.orderId === scope.orderId) &&
+    (scope.clothingItemId === undefined || row.clothingItemId === scope.clothingItemId)
+  );
+}
+
+function amendmentProfile(
+  row: AgreementAmendmentRow,
+  accessScope: HistoryAccessScope,
+): AgreementAmendmentProfile {
+  if (!matchesHistoryAccessScope(row, accessScope)) throw unavailableRecord();
+  const replacement = row.agreementVersion;
+  const base = row.baseAgreementVersion;
+  if (
+    !replacement ||
+    !base ||
+    row.agreementVersionId === row.baseAgreementVersionId ||
+    replacement.id !== row.agreementVersionId ||
+    base.id !== row.baseAgreementVersionId ||
+    replacement.businessId !== row.businessId ||
+    replacement.customerId !== row.customerId ||
+    replacement.orderId !== row.orderId ||
+    replacement.clothingItemId !== row.clothingItemId ||
+    base.businessId !== row.businessId ||
+    base.customerId !== row.customerId ||
+    base.orderId !== row.orderId ||
+    base.clothingItemId !== row.clothingItemId ||
+    base.state !== "APPROVED" ||
+    !AGREEMENT_VERSION_STATES.includes(replacement.state) ||
+    !validDecisionReason(row.reason)
+  ) {
+    throw unavailableRecord();
+  }
+  const clothingItem = replacement.clothingItem;
+  if (
+    !clothingItem ||
+    clothingItem.id !== row.clothingItemId ||
+    clothingItem.orderId !== row.orderId ||
+    clothingItem.customerId !== row.customerId
+  ) {
+    throw unavailableRecord();
+  }
+
+  let status: AgreementAmendmentStatus;
+  switch (replacement.state) {
+    case "SUBMITTED":
+      status = "PROPOSED";
+      break;
+    case "APPROVED":
+      status =
+        clothingItem.effectiveAgreementVersionId === replacement.id
+          ? "EFFECTIVE"
+          : "SUPERSEDED";
+      break;
+    case "REJECTED":
+      status = "REJECTED";
+      break;
+    case "WITHDRAWN":
+      status = "WITHDRAWN";
+      break;
+  }
+
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    clothingItemId: row.clothingItemId,
+    agreementVersionId: row.agreementVersionId,
+    version: replacement.version,
+    baseAgreementVersionId: row.baseAgreementVersionId,
+    baseVersion: base.version,
+    changeRequestId: row.changeRequestId,
+    reason: row.reason,
+    status,
+    effective:
+      status === "EFFECTIVE" && clothingItem.effectiveAgreementVersionId === replacement.id,
+    createdAt: isoTimestamp(row.createdAt),
+  };
+}
+
+function changeRequestStatus(
+  state: AgreementChangeRequestStateValue,
+  linkedAmendments: AgreementAmendmentProfile[],
+): AgreementChangeRequestStatus {
+  if (state === "DECLINED") return "DECLINED";
+  if (state === "WITHDRAWN") return "WITHDRAWN";
+  if (
+    linkedAmendments.some(
+      (amendment) =>
+        amendment.status === "EFFECTIVE" || amendment.status === "SUPERSEDED",
+    )
+  ) {
+    return "RESOLVED";
+  }
+  if (linkedAmendments.some((amendment) => amendment.status === "PROPOSED")) {
+    return "PROPOSED";
+  }
+  return "OPEN";
+}
+
+function changeRequestProfile(
+  row: AgreementChangeRequestRow,
+  accessScope: HistoryAccessScope,
+  amendments: AgreementAmendmentProfile[],
+  versionsById: Map<string, AgreementVersionProfile>,
+): AgreementChangeRequestProfile {
+  const recordedVersion = versionsById.get(row.effectiveAgreementVersionId);
+  if (
+    !matchesHistoryAccessScope(row, accessScope) ||
+    !CHANGE_REQUEST_STATES.includes(row.state) ||
+    !validDecisionReason(row.message) ||
+    !recordedVersion ||
+    recordedVersion.state !== "APPROVED" ||
+    recordedVersion.orderId !== row.orderId ||
+    recordedVersion.clothingItemId !== row.clothingItemId ||
+    (row.resolutionReason !== null && !validDecisionReason(row.resolutionReason))
+  ) {
+    throw unavailableRecord();
+  }
+  if (row.state === "OPEN") {
+    if (row.resolutionReason !== null || row.resolvedAt !== null) {
+      throw unavailableRecord();
+    }
+  } else if (row.resolvedAt === null) {
+    throw unavailableRecord();
+  }
+  if (row.state === "WITHDRAWN" && row.resolutionReason !== null) {
+    throw unavailableRecord();
+  }
+  const linkedAmendments = amendments.filter(
+    (amendment) => amendment.changeRequestId === row.id,
+  );
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    clothingItemId: row.clothingItemId,
+    effectiveAgreementVersionId: row.effectiveAgreementVersionId,
+    message: row.message,
+    state: row.state,
+    status: changeRequestStatus(row.state, linkedAmendments),
+    resolutionReason: row.resolutionReason,
+    resolvedAt: row.resolvedAt === null ? null : isoTimestamp(row.resolvedAt),
+    createdAt: isoTimestamp(row.createdAt),
+  };
+}
+
+function historyProfile(
+  accessScope: HistoryAccessScope,
+  versions: AgreementVersionProfile[],
+  requestRows: AgreementChangeRequestRow[],
+  amendmentRows: AgreementAmendmentRow[],
+): AgreementHistoryProfile {
+  const versionsById = new Map(versions.map((version) => [version.id, version]));
+  const amendments = amendmentRows.map((row) => amendmentProfile(row, accessScope));
+  const changeRequests = requestRows.map((row) =>
+    changeRequestProfile(row, accessScope, amendments, versionsById),
+  );
+  const requestsById = new Map(changeRequests.map((request) => [request.id, request]));
+  for (const amendment of amendments) {
+    if (amendment.changeRequestId !== null) {
+      const request = requestsById.get(amendment.changeRequestId);
+      if (
+        !request ||
+        request.orderId !== amendment.orderId ||
+        request.clothingItemId !== amendment.clothingItemId
+      ) {
+        throw unavailableRecord();
+      }
+    }
+  }
+  return { versions, changeRequests, amendments };
+}
+
+async function readScopedAgreementHistory(
+  database: Pick<PrismaClient, "agreementVersion" | "agreementChangeRequest" | "agreementAmendment">,
+  scope: AgreementScope,
+): Promise<AgreementHistoryProfile> {
+  const versions = await listScopedAgreementVersions(database, scope);
+  const requestRows = await database.agreementChangeRequest.findMany({
+    where: scopedVersionWhere(scope),
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: CHANGE_REQUEST_SELECT,
+  });
+  const amendmentRows = await database.agreementAmendment.findMany({
+    where: scopedVersionWhere(scope),
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: AMENDMENT_SELECT,
+  });
+  return historyProfile(scope, versions, requestRows, amendmentRows);
+}
+
+async function readRelationshipAgreementHistory(
+  database: Pick<PrismaClient, "agreementVersion" | "agreementChangeRequest" | "agreementAmendment">,
+  businessId: string,
+  customerId: string,
+): Promise<AgreementHistoryProfile> {
+  const versions = await listRelationshipAgreementVersions(database, businessId, customerId);
+  const requestRows = await database.agreementChangeRequest.findMany({
+    where: { businessId, customerId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: CHANGE_REQUEST_SELECT,
+  });
+  const amendmentRows = await database.agreementAmendment.findMany({
+    where: { businessId, customerId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: AMENDMENT_SELECT,
+  });
+  return historyProfile({ businessId, customerId }, versions, requestRows, amendmentRows);
+}
+
+// Complete allowlisted item history for an authorized tailor-owned item.
+export async function getItemAgreementHistory(
+  database: TailorReadDatabase,
+  session: VerifiedSessionInput,
+  orderId: string,
+  itemId: string,
+): Promise<AgreementHistoryProfile> {
+  const scope = await requireTailorAgreementScope(database, session, orderId, itemId);
+  return readScopedAgreementHistory(database, scope);
+}
+
+// Complete allowlisted item history inside an authorized active client
+// relationship and exact business/customer/order/item scope.
+export async function getClientAgreementHistory(
+  database: ClientReadDatabase,
+  session: VerifiedSessionInput,
+  relationshipId: string,
+  orderId: string,
+  itemId: string,
+): Promise<AgreementHistoryProfile> {
+  const scope = await requireClientAgreementScope(
+    database,
+    session,
+    relationshipId,
+    orderId,
+    itemId,
+  );
+  return readScopedAgreementHistory(database, scope);
+}
+
+// Complete allowlisted agreement history for every item in an authorized
+// active client relationship's exact business/customer scope.
+export async function getClientRelationshipAgreementHistory(
+  database: ClientReadDatabase,
+  session: VerifiedSessionInput,
+  relationshipId: string,
+): Promise<AgreementHistoryProfile> {
+  const { relationship } = await requireClientRelationship(database, session, relationshipId);
+  return readRelationshipAgreementHistory(
+    database,
+    relationship.businessId,
+    relationship.customerId,
   );
 }

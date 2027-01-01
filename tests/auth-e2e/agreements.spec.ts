@@ -282,7 +282,7 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
   browser,
   request,
 }) => {
-  test.setTimeout(480_000);
+  test.setTimeout(600_000);
   const tailorEmail = `agreement-tailor-${randomUUID()}@example.invalid`;
   const password = "Synthetic-agreement-tailor-password-123";
   const businessName = "Synthetic agreement studio " + randomUUID().slice(0, 8);
@@ -682,6 +682,14 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
     await expect(
       page.getByText("Fabric picture saved.", { exact: true }),
     ).toBeVisible({ timeout: 30_000 });
+    // Wait for the first upload to finish settling before starting the second.
+    // The saved status renders before the upload handler clears its busy state.
+    await expect(
+      initialFabricPanel.getByRole("button", {
+        name: "Replace picture",
+        exact: true,
+      }),
+    ).toBeEnabled();
     const initialStylePanel = panel(page, "Style");
     await initialStylePanel.getByLabel("Choose style picture").setInputFiles({
       name: "agreement-style.png",
@@ -1631,6 +1639,12 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
       where: { clothingItemId: itemId, version: 3 },
     });
     expect(version3.state).toBe("SUBMITTED");
+    expect(version3.description).toBe("Edited draft after submission");
+    expect(version3.price.toFixed(2)).toBe("999.99");
+    expect(version3.deliveryDate.toISOString().slice(0, 10)).toBe(
+      "2031-02-01",
+    );
+    expect(version3.measurementVersionId).toBe(measurementV2Id);
 
     // Client sees all historical decisions, reasons and effective status, then
     // approves version 3 with explicit confirmation.
@@ -1706,8 +1720,8 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
       ).effectiveAgreementVersionId,
     ).toBe(version3.id);
 
-    // Approval makes version 3 effective and blocks resubmission with clear
-    // amendment guidance until Task 13.
+    // Approval makes version 3 effective and blocks initial resubmission while
+    // directing later revisions to the amendment section.
     await page.goto(itemUrl);
     await expect(statusSection).toContainText("Approved");
     await expect(statusSection).toContainText("Current effective version");
@@ -1715,11 +1729,11 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
       "Version 3 (approved by client)",
     );
     await expect(readinessSection.getByRole("status")).toHaveText(
-      "This clothing item has an approved agreement and cannot be resubmitted until amendments are available.",
+      "This clothing item has an approved agreement and cannot be resubmitted as an initial submission. Use the amendment section to propose changes to the effective agreement.",
     );
     await expect(readinessSection).toContainText("Approved terms are locked.");
     await expect(readinessSection).toContainText(
-      "amendment, which is not available yet.",
+      "amendment submitted from the amendment section below.",
     );
     await expect(agreementForm).toHaveAttribute("aria-busy", "false", {
       timeout: 30_000,
@@ -1742,6 +1756,949 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
     await assertNoHorizontalOverflow(page);
     await assertNoHorizontalOverflow(clientPage);
 
+    // Task 13E: clients create change requests against the effective version.
+    const cr1Message = "Please adjust the sleeve length for the final fit.";
+    const cr2Message = "Please remove the decorative cuff.";
+    const cr3Message = "Please shorten the jacket hem.";
+    const cr4Message = "Please add an inner lining to the jacket.";
+    const relationshipUrl = "/client/relationships/" + relationshipId;
+    const requestSection = page.locator(
+      'section[aria-labelledby="item-change-requests-heading"]',
+    );
+    const amendmentSection = page.locator(
+      'section[aria-labelledby="item-amendment-heading"]',
+    );
+    const amendmentForm = amendmentSection.getByRole("form", {
+      name: "Submit agreement amendment",
+    });
+    const requestItem = (scope: Locator, message: string) =>
+      scope.locator("li").filter({ hasText: message });
+
+    await clientPage.goto(relationshipUrl);
+    await expect(
+      clientPage.getByRole("heading", { level: 1 }),
+    ).toHaveText(`Submitted agreements for ${businessName}`);
+    await expect(clientPage.locator("main")).toContainText(
+      "Effective agreement",
+    );
+    await expect(clientPage.locator("main")).toContainText(
+      "Version 3 is the approved agreement currently in force.",
+    );
+    const createRequestForm = clientPage.getByRole("form", {
+      name: "Request changes to effective agreement version 3",
+    });
+    await expect(createRequestForm).toHaveAttribute("method", "post");
+    await expect(createRequestForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(
+      createRequestForm.getByLabel("Change request message"),
+    ).toHaveAttribute("maxlength", "500");
+
+    for (const message of [
+      cr1Message,
+      cr2Message,
+      cr3Message,
+      cr4Message,
+    ]) {
+      const messageField = createRequestForm.getByLabel(
+        "Change request message",
+      );
+      await expect(createRequestForm).toHaveAttribute("aria-busy", "false", {
+        timeout: 30_000,
+      });
+      await messageField.fill(message);
+      await expect(createRequestForm.getByRole("button")).toBeEnabled();
+      await createRequestForm.getByRole("button").click();
+      const createdRow = requestItem(clientPage.locator("main"), message);
+      await expect(createdRow).toContainText("Open", { timeout: 30_000 });
+      await expect(createdRow).toContainText(
+        "Recorded against effective agreement version 3",
+      );
+      await expect(messageField).toHaveValue("");
+    }
+
+    const storedRequests = await db.agreementChangeRequest.findMany({
+      where: { clothingItemId: itemId },
+    });
+    expect(storedRequests).toHaveLength(4);
+    const requestFor = (message: string) => {
+      const found = storedRequests.find((entry) => entry.message === message);
+      if (!found) throw new Error("Missing stored change request.");
+      return found;
+    };
+    const changeRequest1 = requestFor(cr1Message);
+    const changeRequest2 = requestFor(cr2Message);
+    const changeRequest3 = requestFor(cr3Message);
+    const changeRequest4 = requestFor(cr4Message);
+    for (const stored of storedRequests) {
+      expect(stored.state).toBe("OPEN");
+      expect(stored.effectiveAgreementVersionId).toBe(version3.id);
+      expect(stored.resolutionReason).toBeNull();
+    }
+
+    // Client change request creation and withdrawal forms stay inert until
+    // hydration.
+    let releaseClientRequestHydration!: () => void;
+    const clientRequestHydrationGate = new Promise<void>((resolve) => {
+      releaseClientRequestHydration = resolve;
+    });
+    await clientPage.route("**/_next/static/**/*.js", async (route) => {
+      await clientRequestHydrationGate;
+      await route.continue();
+    });
+    await clientPage.goto(relationshipUrl, { waitUntil: "domcontentloaded" });
+    const delayedCreateRequestForm = clientPage.getByRole("form", {
+      name: "Request changes to effective agreement version 3",
+    });
+    await expect(delayedCreateRequestForm).toHaveAttribute("method", "post");
+    await expect(delayedCreateRequestForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      delayedCreateRequestForm.getByLabel("Change request message"),
+    ).toBeDisabled();
+    await expect(
+      delayedCreateRequestForm.getByRole("button"),
+    ).toBeDisabled();
+    const delayedWithdrawRequestForm = requestItem(
+      clientPage.locator("main"),
+      cr1Message,
+    ).getByRole("form", { name: "Withdraw change request" });
+    await expect(delayedWithdrawRequestForm).toHaveAttribute("method", "post");
+    await expect(delayedWithdrawRequestForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      delayedWithdrawRequestForm.getByRole("checkbox"),
+    ).toBeDisabled();
+    await expect(
+      delayedWithdrawRequestForm.getByRole("button"),
+    ).toBeDisabled();
+    releaseClientRequestHydration();
+    await expect(delayedCreateRequestForm).toHaveAttribute(
+      "aria-busy",
+      "false",
+      { timeout: 30_000 },
+    );
+    await clientPage.unroute("**/_next/static/**/*.js");
+
+    // Tailor amendment and decline forms stay inert until hydration while an
+    // effective approved agreement exists.
+    await page.goto(itemUrl);
+    await expect(statusSection).toContainText("Client change requests");
+    await expect(statusSection).toContainText("4 open");
+    let releaseAmendmentHydration!: () => void;
+    const amendmentHydrationGate = new Promise<void>((resolve) => {
+      releaseAmendmentHydration = resolve;
+    });
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await amendmentHydrationGate;
+      await route.continue();
+    });
+    await page.goto(itemUrl, { waitUntil: "domcontentloaded" });
+    const delayedAmendmentForm = page.getByRole("form", {
+      name: "Submit agreement amendment",
+    });
+    await expect(delayedAmendmentForm).toHaveAttribute("method", "post");
+    await expect(delayedAmendmentForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      delayedAmendmentForm.getByLabel("Amendment reason"),
+    ).toBeDisabled();
+    await expect(
+      delayedAmendmentForm.getByLabel("Linked client change request (optional)"),
+    ).toBeDisabled();
+    await expect(delayedAmendmentForm.getByRole("checkbox")).toBeDisabled();
+    await expect(delayedAmendmentForm.getByRole("button")).toBeDisabled();
+    const delayedDeclineForm = requestItem(requestSection, cr2Message).getByRole(
+      "form",
+      { name: "Decline change request" },
+    );
+    await expect(delayedDeclineForm).toHaveAttribute("method", "post");
+    await expect(delayedDeclineForm).toHaveAttribute("aria-busy", "true");
+    await expect(
+      delayedDeclineForm.getByLabel("Decline reason (optional)"),
+    ).toBeDisabled();
+    await expect(delayedDeclineForm.getByRole("button")).toBeDisabled();
+    releaseAmendmentHydration();
+    await expect(delayedAmendmentForm).toHaveAttribute(
+      "aria-busy",
+      "false",
+      { timeout: 30_000 },
+    );
+    await page.unroute("**/_next/static/**/*.js");
+
+    // Tailor declines one open request with an optional reason.
+    const cr2Row = requestItem(requestSection, cr2Message);
+    const declineForm = cr2Row.getByRole("form", {
+      name: "Decline change request",
+    });
+    await expect(declineForm).toHaveAttribute("method", "post");
+    await expect(declineForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    const declineReason = "Not feasible for this garment.";
+    await expect(
+      declineForm.getByLabel("Decline reason (optional)"),
+    ).toHaveAttribute("maxlength", "500");
+    await declineForm
+      .getByLabel("Decline reason (optional)")
+      .fill("  " + declineReason + "  ");
+    await declineForm.getByRole("button").click();
+    await expect(cr2Row).toContainText("Declined", { timeout: 30_000 });
+    await expect(cr2Row).toContainText(declineReason);
+    await expect(
+      cr2Row.getByRole("form", { name: "Decline change request" }),
+    ).toHaveCount(0);
+    const declinedRequest = await db.agreementChangeRequest.findUniqueOrThrow({
+      where: { id: changeRequest2.id },
+    });
+    expect(declinedRequest.state).toBe("DECLINED");
+    expect(declinedRequest.resolutionReason).toBe(declineReason);
+    expect(declinedRequest.resolvedByUserId).toBe(ownerId);
+    expect(declinedRequest.resolvedAt).not.toBeNull();
+
+    // Client sees the decline reason and withdraws a different open request
+    // without a reason.
+    await clientPage.goto(relationshipUrl);
+    const clientCr2Row = requestItem(clientPage.locator("main"), cr2Message);
+    await expect(clientCr2Row).toContainText("Declined");
+    await expect(clientCr2Row).toContainText(declineReason);
+    const cr3Row = requestItem(clientPage.locator("main"), cr3Message);
+    const withdrawForm = cr3Row.getByRole("form", {
+      name: "Withdraw change request",
+    });
+    await expect(withdrawForm).toHaveAttribute("method", "post");
+    await expect(withdrawForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(withdrawForm.getByRole("button")).toBeDisabled();
+    await withdrawForm.getByRole("checkbox").check();
+    await expect(withdrawForm.getByRole("button")).toBeEnabled();
+    await withdrawForm.getByRole("button").click();
+    await expect(cr3Row).toContainText("Withdrawn", { timeout: 30_000 });
+    await expect(
+      cr3Row.getByRole("form", { name: "Withdraw change request" }),
+    ).toHaveCount(0);
+    const withdrawnRequest =
+      await db.agreementChangeRequest.findUniqueOrThrow({
+        where: { id: changeRequest3.id },
+      });
+    expect(withdrawnRequest.state).toBe("WITHDRAWN");
+    expect(withdrawnRequest.resolutionReason).toBeNull();
+    expect(withdrawnRequest.resolvedAt).not.toBeNull();
+
+    // Task 13E usability: eligible open requests link directly into the
+    // existing draft editor, retain the selected request through a draft save,
+    // and point back to the amendment review and submission form.
+    await page.goto(itemUrl);
+    const editSection = page.locator(
+      'section[aria-labelledby="edit-item-heading"]',
+    );
+    const editForm = editSection.getByRole("form", {
+      name: "Edit draft clothing item",
+    });
+    await expect(editSection).toContainText(
+      "Prepare draft changes for the amendment",
+    );
+    await expect(
+      editSection.getByRole("link", { name: "Record a new measurement version" }),
+    ).toHaveAttribute(
+      "href",
+      "/workspace/customers/" + customerId + "/measurements",
+    );
+    await expect(
+      editSection.getByRole("link", { name: "Review and submit amendment" }),
+    ).toHaveAttribute("href", "#item-amendment-heading");
+    await expect(
+      editForm.getByLabel("Measurement version (optional)"),
+    ).toBeVisible();
+    await expect(editForm).toContainText(
+      "Choose a saved measurement version for this customer. Saved versions cannot be edited.",
+    );
+    await expect(editForm).toContainText(
+      "Choose the proposed delivery date. Clear the field to remove the proposed date.",
+    );
+    await expect(editForm).toContainText("This is a draft proposed price only.");
+
+    const cr1PrepRow = requestItem(requestSection, cr1Message);
+    const cr4PrepRow = requestItem(requestSection, cr4Message);
+    await expect(
+      cr1PrepRow.getByRole("link", { name: "Prepare amendment" }),
+    ).toHaveAttribute(
+      "href",
+      itemUrl +
+        "?changeRequest=" +
+        changeRequest1.id +
+        "#edit-item-heading",
+    );
+    await expect(
+      cr4PrepRow.getByRole("link", { name: "Prepare amendment" }),
+    ).toBeVisible();
+    await expect(
+      requestItem(requestSection, cr2Message).getByRole("link", {
+        name: "Prepare amendment",
+      }),
+    ).toHaveCount(0);
+    await expect(
+      requestItem(requestSection, cr3Message).getByRole("link", {
+        name: "Prepare amendment",
+      }),
+    ).toHaveCount(0);
+
+    await cr1PrepRow
+      .getByRole("link", { name: "Prepare amendment" })
+      .click();
+    await expect(page).toHaveURL(
+      itemUrl + "?changeRequest=" + changeRequest1.id + "#edit-item-heading",
+    );
+    await expect(editSection.getByRole("note")).toContainText(cr1Message);
+    await expect(amendmentForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    const preparedRequestSelect = amendmentForm.getByLabel(
+      "Linked client change request (optional)",
+    );
+    await expect(preparedRequestSelect).toHaveValue(changeRequest1.id);
+    await expect(amendmentSection).toContainText(
+      "Effective agreement version 3 remains in force",
+    );
+
+    // Saving a draft change refreshes the page while retaining the selected
+    // change request and the path to review and submit the amendment.
+    await editForm
+      .getByLabel("Description")
+      .fill("Saved draft before linked amendment");
+    await editForm
+      .getByRole("button", { name: "Save draft clothing item", exact: true })
+      .click();
+    await expect(editForm.getByRole("status")).toContainText(
+      "Draft clothing item saved",
+      { timeout: 30_000 },
+    );
+    await expect(editSection.getByRole("note")).toContainText(cr1Message);
+    await expect(preparedRequestSelect).toHaveValue(changeRequest1.id);
+    await expect(
+      editSection.getByRole("link", { name: "Review and submit amendment" }),
+    ).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // Tailor proposes a linked amendment from the current draft. A stale draft
+    // revision is refused with 409, refreshes the page and clears confirmation;
+    // the retry with the refreshed revision creates exactly one version 4.
+    await db.clothingItem.update({
+      where: { id: itemId },
+      data: {
+        description: "Initial revised draft for linked amendment",
+        revision: { increment: 1 },
+      },
+    });
+    await page.goto(itemUrl);
+    await expect(amendmentForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(statusSection).toContainText(
+      "2 open, 1 declined, 1 withdrawn",
+    );
+    await expect(amendmentSection).toContainText(
+      "Effective agreement version 3 remains in force",
+    );
+    await expect(
+      amendmentSection.getByRole("list", {
+        name: "Terms changed by this amendment",
+      }),
+    ).toContainText("Description");
+    const amendmentReason4 =
+      "Adjust the sleeve length using the revised draft.";
+    const amendmentReasonField = amendmentForm.getByLabel("Amendment reason");
+    const amendmentRequestSelect = amendmentForm.getByLabel(
+      "Linked client change request (optional)",
+    );
+    const amendmentConfirmation = amendmentForm.getByRole("checkbox");
+    const amendmentSubmit = amendmentForm.getByRole("button");
+    await expect(amendmentReasonField).toHaveAttribute("maxlength", "500");
+    await expect(amendmentSubmit).toBeDisabled();
+    await amendmentReasonField.fill(amendmentReason4);
+    await expect(amendmentSubmit).toBeDisabled();
+    await amendmentRequestSelect.selectOption({ label: cr1Message });
+    await expect(amendmentRequestSelect).toHaveValue(changeRequest1.id);
+    await amendmentConfirmation.check();
+    await expect(amendmentSubmit).toBeEnabled();
+    await db.clothingItem.update({
+      where: { id: itemId },
+      data: {
+        description: "Tailor draft for linked amendment",
+        revision: { increment: 1 },
+      },
+    });
+    await amendmentSubmit.click();
+    const amendmentConflict = amendmentForm.getByRole("alert");
+    await expect(amendmentConflict).toContainText(
+      "This clothing item changed while you were preparing the agreement. Reload and try again.",
+    );
+    await expect(draftValuesSection).toContainText(
+      "Tailor draft for linked amendment",
+    );
+    await expect(amendmentConfirmation).not.toBeChecked();
+    await expect(amendmentConfirmation).toBeEnabled({ timeout: 30_000 });
+    expect(
+      await db.agreementVersion.count({ where: { clothingItemId: itemId } }),
+    ).toBe(3);
+    if ((await amendmentReasonField.inputValue()) === "") {
+      await amendmentReasonField.fill(amendmentReason4);
+    }
+    if ((await amendmentRequestSelect.inputValue()) !== changeRequest1.id) {
+      await amendmentRequestSelect.selectOption({ label: cr1Message });
+    }
+    await amendmentConfirmation.check();
+    await expect(amendmentSubmit).toBeEnabled();
+    await amendmentSubmit.click();
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 4",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    const version4 = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, version: 4 },
+    });
+    expect(version4.state).toBe("SUBMITTED");
+    expect(version4.description).toBe("Tailor draft for linked amendment");
+    const amendment4 = await db.agreementAmendment.findUniqueOrThrow({
+      where: { agreementVersionId: version4.id },
+    });
+    expect(amendment4.baseAgreementVersionId).toBe(version3.id);
+    expect(amendment4.changeRequestId).toBe(changeRequest1.id);
+    expect(amendment4.reason).toBe(amendmentReason4);
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version3.id);
+    await expect(statusSection).toContainText("Pending amendment reason");
+    await expect(statusSection).toContainText(amendmentReason4);
+    await expect(statusSection).toContainText(
+      "1 open, 1 awaiting client decision, 1 declined, 1 withdrawn",
+    );
+    await expect(historySection).toContainText("Pending amendment proposal");
+    await expect(historySection).toContainText(
+      "Version 3 (the effective agreement before this proposal)",
+    );
+    const pendingCr1Row = requestItem(requestSection, cr1Message);
+    await expect(pendingCr1Row).toContainText(
+      "Amendment proposed — awaiting client decision",
+    );
+    await expect(
+      pendingCr1Row.getByRole("form", { name: "Decline change request" }),
+    ).toHaveCount(0);
+    await expect(
+      pendingCr1Row.getByRole("link", { name: "Prepare amendment" }),
+    ).toHaveCount(0);
+    await expect(
+      requestItem(requestSection, cr4Message).getByRole("link", {
+        name: "Prepare amendment",
+      }),
+    ).toHaveCount(0);
+
+    // Client rejects the proposed amendment. Effective version 3 stays in
+    // force and the still-open request becomes actionable again.
+    await clientPage.goto(relationshipUrl);
+    await expect(clientPage.locator("main")).toContainText("Pending amendment");
+    await expect(clientPage.locator("main")).toContainText(amendmentReason4);
+    await clientPage
+      .getByRole("link", { name: "Open submitted agreement version 4 page" })
+      .click();
+    await expect(clientPage).toHaveURL(
+      new RegExp(
+        "/client/relationships/" +
+          relationshipId +
+          "/agreements/" +
+          version4.id +
+          "$",
+      ),
+    );
+    const rejectForm4 = clientPage.getByRole("form", {
+      name: "Reject agreement version 4",
+    });
+    await expect(rejectForm4).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    const rejectReason4 = "Please keep the original sleeve length.";
+    await rejectForm4
+      .getByLabel("Rejection reason (optional)")
+      .fill(rejectReason4);
+    await rejectForm4.getByRole("button").click();
+    await expect(clientPage.locator("main")).toContainText(
+      "Effective agreement version 3 remains in force until a replacement amendment is approved.",
+      { timeout: 30_000 },
+    );
+    await expect(clientPage.locator("main")).toContainText(rejectReason4);
+    await expect(rejectForm4).toHaveCount(0);
+    await expect(
+      clientPage.getByRole("form", { name: "Approve agreement version 4" }),
+    ).toHaveCount(0);
+    const clientDetailRequests = clientPage.locator(
+      'section[aria-labelledby^="client-detail-requests-heading"]',
+    );
+    const rejectedCr1Row = requestItem(clientDetailRequests, cr1Message);
+    await expect(rejectedCr1Row).toContainText("Open");
+    await expect(rejectedCr1Row).toContainText("Linked amendment attempts");
+    await expect(rejectedCr1Row).toContainText(
+      "Version 4 (replacing version 3) — Rejected",
+    );
+    await expect(
+      rejectedCr1Row.getByRole("form", { name: "Withdraw change request" }),
+    ).toBeVisible();
+    const rejected4Decision = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: version4.id },
+    });
+    expect(rejected4Decision.outcome).toBe("REJECTED");
+    expect(rejected4Decision.actorType).toBe("CLIENT");
+    expect(rejected4Decision.reason).toBe(rejectReason4);
+    expect(
+      (
+        await db.agreementVersion.findUniqueOrThrow({
+          where: { id: version4.id },
+        })
+      ).state,
+    ).toBe("REJECTED");
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version3.id);
+    const request1AfterRejection =
+      await db.agreementChangeRequest.findUniqueOrThrow({
+        where: { id: changeRequest1.id },
+      });
+    expect(request1AfterRejection.state).toBe("OPEN");
+    expect(request1AfterRejection.resolvedAt).toBeNull();
+
+    // Revising after rejection may link a new amendment to the same still-open
+    // request. Version 5 supersedes version 4 as the second attempt.
+    await page.goto(itemUrl);
+    await expect(amendmentForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(historySection).toContainText(rejectReason4);
+    await expect(historySection).toContainText(amendmentReason4);
+    const reconsideredCr1Row = requestItem(requestSection, cr1Message);
+    await expect(reconsideredCr1Row).toContainText("Open");
+    const amendmentReason5 =
+      "Revise sleeve adjustment following client feedback.";
+    await amendmentForm
+      .getByLabel("Amendment reason")
+      .fill(amendmentReason5);
+    await amendmentForm
+      .getByLabel("Linked client change request (optional)")
+      .selectOption({ label: cr1Message });
+    await amendmentForm.getByRole("checkbox").check();
+    await expect(amendmentForm.getByRole("button")).toBeEnabled();
+    await amendmentForm.getByRole("button").click();
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 5",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    const version5 = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, version: 5 },
+    });
+    expect(version5.state).toBe("SUBMITTED");
+    const amendment5 = await db.agreementAmendment.findUniqueOrThrow({
+      where: { agreementVersionId: version5.id },
+    });
+    expect(amendment5.baseAgreementVersionId).toBe(version3.id);
+    expect(amendment5.changeRequestId).toBe(changeRequest1.id);
+    expect(amendment5.reason).toBe(amendmentReason5);
+    expect(
+      await db.agreementAmendment.count({
+        where: { changeRequestId: changeRequest1.id },
+      }),
+    ).toBe(2);
+    const secondAttemptCr1Row = requestItem(requestSection, cr1Message);
+    await expect(secondAttemptCr1Row).toContainText(
+      "Version 4 (replacing version 3) — Rejected",
+    );
+    await expect(secondAttemptCr1Row).toContainText(
+      "Version 5 (replacing version 3) — Proposed",
+    );
+    await expect(
+      secondAttemptCr1Row.getByRole("form", {
+        name: "Decline change request",
+      }),
+    ).toHaveCount(0);
+
+    // Client approves version 5. It becomes the effective replacement while
+    // version 3 remains preserved history and only the linked request resolves.
+    await clientPage.goto(relationshipUrl);
+    await expect(clientPage.locator("main")).toContainText("Pending amendment");
+    await clientPage
+      .getByRole("link", { name: "Open submitted agreement version 5 page" })
+      .click();
+    const approveForm5 = clientPage.getByRole("form", {
+      name: "Approve agreement version 5",
+    });
+    await expect(approveForm5).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await approveForm5.getByRole("checkbox").check();
+    await expect(approveForm5.getByRole("button")).toBeEnabled();
+    await approveForm5.getByRole("button").click();
+    await expect(clientPage.locator("main")).toContainText(
+      "The effective agreement is the approved version currently in force.",
+      { timeout: 30_000 },
+    );
+    await expect(
+      clientPage.getByRole("form", { name: "Approve agreement version 5" }),
+    ).toHaveCount(0);
+    const effectiveArticle5 = clientPage
+      .locator("main article")
+      .filter({
+        has: clientPage.getByRole("heading", {
+          name: "Submitted agreement version 5",
+          exact: true,
+        }),
+      });
+    await expect(effectiveArticle5).toContainText(
+      "Tailor draft for linked amendment",
+    );
+    await expect(effectiveArticle5).toContainText("₦999.99");
+    await expect(effectiveArticle5).toContainText("2031-02-01");
+    await expect(effectiveArticle5).toContainText("Hips");
+    await expect(effectiveArticle5).toContainText("77.00");
+    await expect(effectiveArticle5).toContainText("Effective agreement");
+    await expect(effectiveArticle5).toContainText("Approved");
+    await expect(effectiveArticle5).toContainText(amendmentReason5);
+    await expect(effectiveArticle5).toContainText(
+      "Version 3 (the effective agreement before this proposal)",
+    );
+    const resolvedCr1Row = requestItem(clientDetailRequests, cr1Message);
+    await expect(resolvedCr1Row).toContainText(
+      "Resolved by approved amendment",
+    );
+    await expect(resolvedCr1Row).toContainText(
+      "Version 5 (replacing version 3) — Effective amendment",
+    );
+    await expect(
+      resolvedCr1Row.getByRole("form", { name: "Withdraw change request" }),
+    ).toHaveCount(0);
+    const openCr4Row = requestItem(clientDetailRequests, cr4Message);
+    await expect(openCr4Row).toContainText("Open");
+    await expect(
+      openCr4Row.getByRole("form", { name: "Withdraw change request" }),
+    ).toBeVisible();
+    const approved5Decision = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: version5.id },
+    });
+    expect(approved5Decision.outcome).toBe("APPROVED");
+    expect(approved5Decision.actorType).toBe("CLIENT");
+    expect(approved5Decision.reason).toBeNull();
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version5.id);
+    const request1AfterApproval =
+      await db.agreementChangeRequest.findUniqueOrThrow({
+        where: { id: changeRequest1.id },
+      });
+    expect(request1AfterApproval.state).toBe("OPEN");
+    expect(request1AfterApproval.resolutionReason).toBeNull();
+    expect(request1AfterApproval.resolvedAt).toBeNull();
+    const request4AfterApproval =
+      await db.agreementChangeRequest.findUniqueOrThrow({
+        where: { id: changeRequest4.id },
+      });
+    expect(request4AfterApproval.state).toBe("OPEN");
+    expect(request4AfterApproval.resolvedAt).toBeNull();
+    const preservedVersion3 = await db.agreementVersion.findUniqueOrThrow({
+      where: { id: version3.id },
+    });
+    expect(preservedVersion3.state).toBe("APPROVED");
+    expect(preservedVersion3.description).toBe(version3.description);
+    expect(preservedVersion3.price.toFixed(2)).toBe(
+      version3.price.toFixed(2),
+    );
+    expect(preservedVersion3.deliveryDate.toISOString()).toBe(
+      version3.deliveryDate.toISOString(),
+    );
+    expect(preservedVersion3.measurementVersionId).toBe(
+      version3.measurementVersionId,
+    );
+    expect(
+      (
+        await db.agreementDecision.findUniqueOrThrow({
+          where: { agreementVersionId: version3.id },
+        })
+      ).outcome,
+    ).toBe("APPROVED");
+
+    // A no-op draft cannot propose another amendment; after a draft edit the
+    // tailor initiates an unlinked amendment.
+    await page.goto(itemUrl);
+    await expect(amendmentForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(amendmentSection).toContainText(
+      "No agreement terms have changed compared with effective agreement version 5.",
+    );
+    await expect(amendmentSection).toContainText(
+      "leave this blank to initiate an amendment without a linked request",
+    );
+    await expect(
+      requestItem(requestSection, cr4Message).getByRole("link", {
+        name: "Prepare amendment",
+      }),
+    ).toBeVisible();
+    await expect(
+      requestItem(requestSection, cr1Message).getByRole("link", {
+        name: "Prepare amendment",
+      }),
+    ).toHaveCount(0);
+    await expect(amendmentSubmit).toBeDisabled();
+    await expect(
+      amendmentSection.getByRole("list", {
+        name: "Terms changed by this amendment",
+      }),
+    ).toHaveCount(0);
+    await db.clothingItem.update({
+      where: { id: itemId },
+      data: {
+        description: "Tailor initiated refinement draft",
+        price: "1450.00",
+        revision: { increment: 1 },
+      },
+    });
+    await page.reload();
+    await expect(amendmentForm).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await expect(draftValuesSection).toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(draftValuesSection).toContainText("₦1,450.00");
+    const effective5TailorArticle = historySection
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", {
+          name: "Submitted agreement version 5",
+          exact: true,
+        }),
+      });
+    await expect(effective5TailorArticle).toContainText(
+      "Tailor draft for linked amendment",
+    );
+    await expect(effective5TailorArticle).toContainText("₦999.99");
+    await expect(effective5TailorArticle).not.toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(effective5TailorArticle).not.toContainText("₦1,450.00");
+    const amendmentReason6 =
+      "Tailor initiated fit refinement after final review.";
+    await amendmentForm
+      .getByLabel("Amendment reason")
+      .fill(amendmentReason6);
+    await expect(
+      amendmentForm.getByLabel("Linked client change request (optional)"),
+    ).toHaveValue("");
+    await amendmentForm.getByRole("checkbox").check();
+    await expect(amendmentForm.getByRole("button")).toBeEnabled();
+    await amendmentForm.getByRole("button").click();
+    await expect(
+      historySection.getByRole("heading", {
+        name: "Submitted agreement version 6",
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 30_000 });
+    const version6 = await db.agreementVersion.findFirstOrThrow({
+      where: { clothingItemId: itemId, version: 6 },
+    });
+    expect(version6.state).toBe("SUBMITTED");
+    const amendment6 = await db.agreementAmendment.findUniqueOrThrow({
+      where: { agreementVersionId: version6.id },
+    });
+    expect(amendment6.changeRequestId).toBeNull();
+    expect(amendment6.baseAgreementVersionId).toBe(version5.id);
+    expect(amendment6.reason).toBe(amendmentReason6);
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version5.id);
+
+    // Client approves the tailor-initiated amendment. Historical approved
+    // amendments remain visible and the unlinked open request stays open.
+    await clientPage.goto(relationshipUrl);
+    await expect(clientPage.locator("main")).toContainText("Pending amendment");
+    await expect(clientPage.locator("main")).toContainText(amendmentReason6);
+    await clientPage
+      .getByRole("link", { name: "Open submitted agreement version 6 page" })
+      .click();
+    const approveForm6 = clientPage.getByRole("form", {
+      name: "Approve agreement version 6",
+    });
+    await expect(approveForm6).toHaveAttribute("aria-busy", "false", {
+      timeout: 30_000,
+    });
+    await approveForm6.getByRole("checkbox").check();
+    await expect(approveForm6.getByRole("button")).toBeEnabled();
+    await approveForm6.getByRole("button").click();
+    await expect(clientPage.locator("main")).toContainText(
+      "The effective agreement is the approved version currently in force.",
+      { timeout: 30_000 },
+    );
+    const effectiveArticle6 = clientPage
+      .locator("main article")
+      .filter({
+        has: clientPage.getByRole("heading", {
+          name: "Submitted agreement version 6",
+          exact: true,
+        }),
+      });
+    await expect(effectiveArticle6).toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(effectiveArticle6).toContainText("₦1,450.00");
+    await expect(effectiveArticle6).toContainText(amendmentReason6);
+    await expect(effectiveArticle6).toContainText(
+      "Initiated by the tailor without a linked change request",
+    );
+    await expect(
+      requestItem(clientDetailRequests, cr1Message),
+    ).toContainText("Resolved by approved amendment");
+    await expect(
+      requestItem(clientDetailRequests, cr1Message),
+    ).toContainText(
+      "Version 5 (replacing version 3) — Historical approved amendment",
+    );
+    await expect(
+      requestItem(clientDetailRequests, cr4Message),
+    ).toContainText("Open");
+    const approved6Decision = await db.agreementDecision.findUniqueOrThrow({
+      where: { agreementVersionId: version6.id },
+    });
+    expect(approved6Decision.outcome).toBe("APPROVED");
+    expect(approved6Decision.actorType).toBe("CLIENT");
+    expect(approved6Decision.reason).toBeNull();
+    expect(
+      (
+        await db.clothingItem.findUniqueOrThrow({ where: { id: itemId } })
+      ).effectiveAgreementVersionId,
+    ).toBe(version6.id);
+    const request4AfterFinalApproval =
+      await db.agreementChangeRequest.findUniqueOrThrow({
+        where: { id: changeRequest4.id },
+      });
+    expect(request4AfterFinalApproval.state).toBe("OPEN");
+    expect(request4AfterFinalApproval.resolvedAt).toBeNull();
+    const preservedVersion5 = await db.agreementVersion.findUniqueOrThrow({
+      where: { id: version5.id },
+    });
+    expect(preservedVersion5.state).toBe("APPROVED");
+    expect(preservedVersion5.description).toBe(
+      "Tailor draft for linked amendment",
+    );
+    expect(preservedVersion5.price.toFixed(2)).toBe("999.99");
+    expect(preservedVersion5.measurementVersionId).toBe(measurementV2Id);
+    const preservedAmendment5 =
+      await db.agreementAmendment.findUniqueOrThrow({
+        where: { agreementVersionId: version5.id },
+      });
+    expect(preservedAmendment5.baseAgreementVersionId).toBe(version3.id);
+    expect(preservedAmendment5.changeRequestId).toBe(changeRequest1.id);
+    expect(preservedAmendment5.reason).toBe(amendmentReason5);
+    const preservedVersion3Final = await db.agreementVersion.findUniqueOrThrow(
+      { where: { id: version3.id } },
+    );
+    expect(preservedVersion3Final.state).toBe("APPROVED");
+    expect(preservedVersion3Final.description).toBe(
+      version3.description,
+    );
+    expect(preservedVersion3Final.price.toFixed(2)).toBe(
+      version3.price.toFixed(2),
+    );
+    expect(preservedVersion3Final.deliveryDate.toISOString()).toBe(
+      version3.deliveryDate.toISOString(),
+    );
+    expect(preservedVersion3Final.measurementVersionId).toBe(
+      version3.measurementVersionId,
+    );
+    const preservedVersion3Decision =
+      await db.agreementDecision.findUniqueOrThrow({
+        where: { agreementVersionId: version3.id },
+      });
+    expect(preservedVersion3Decision.outcome).toBe("APPROVED");
+    expect(preservedVersion3Decision.reason).toBeNull();
+
+    // Historical version 3 remains accessible from the client detail page
+    // beside the effective version 6 without exposing decision controls.
+    await clientPage
+      .getByRole("link", { name: "Open submitted agreement version 3 page" })
+      .click();
+    await expect(clientPage).toHaveURL(
+      new RegExp(
+        "/client/relationships/" +
+          relationshipId +
+          "/agreements/" +
+          version3.id +
+          "$",
+      ),
+    );
+    const historicalArticle3 = clientPage
+      .locator("main article")
+      .filter({
+        has: clientPage.getByRole("heading", {
+          name: "Submitted agreement version 3",
+          exact: true,
+        }),
+      });
+    await expect(historicalArticle3).toContainText(version3.description);
+    await expect(historicalArticle3).toContainText(
+      "₦" + version3.price.toFixed(2),
+    );
+    await expect(historicalArticle3).toContainText(
+      version3.deliveryDate.toISOString().slice(0, 10),
+    );
+    await expect(historicalArticle3).toContainText("Hips");
+    await expect(historicalArticle3).toContainText("77.00");
+    await expect(historicalArticle3).toContainText("Approved");
+    await expect(historicalArticle3).not.toContainText(
+      "Tailor draft for linked amendment",
+    );
+    await expect(historicalArticle3).not.toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(historicalArticle3).not.toContainText("₦1,450.00");
+    await expect(
+      clientPage.getByRole("form", { name: "Approve agreement version 3" }),
+    ).toHaveCount(0);
+    await expect(
+      clientPage.getByRole("form", { name: "Reject agreement version 3" }),
+    ).toHaveCount(0);
+    const currentEffectiveArticle6 = clientPage
+      .locator("main article")
+      .filter({
+        has: clientPage.getByRole("heading", {
+          name: "Submitted agreement version 6",
+          exact: true,
+        }),
+      });
+    await expect(currentEffectiveArticle6).toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(currentEffectiveArticle6).toContainText("₦1,450.00");
+
+    await page.goto(itemUrl);
+    await expect(statusSection).toContainText(
+      "Version 6 (approved by client)",
+    );
+    await expect(
+      requestItem(requestSection, cr1Message),
+    ).toContainText("Resolved by approved amendment");
+    await expect(
+      requestItem(requestSection, cr4Message),
+    ).toContainText("Open");
+    await expect(historySection.locator("article")).toHaveCount(6);
+    await assertNoHorizontalOverflow(page);
+    await assertNoHorizontalOverflow(clientPage);
+
     // Revocation immediately removes all submitted agreement access while
     // keeping the response generic.
     await db.clientRelationship.update({
@@ -1753,15 +2710,24 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
       clientPage.getByRole("heading", { level: 1 }),
     ).toHaveText("No client access");
     await expect(clientPage.locator("main")).not.toContainText(
-      "Refreshed draft terms before submission",
+      version3.description,
     );
-    await expect(clientPage.locator("main")).not.toContainText("₦1,234.50");
+    await expect(clientPage.locator("main")).not.toContainText(
+      "₦" + version3.price.toFixed(2),
+    );
+    await expect(clientPage.locator("main")).not.toContainText(
+      "Tailor initiated refinement draft",
+    );
+    await expect(clientPage.locator("main")).not.toContainText("₦1,450.00");
     const revokedListResponse = await clientPage.request.get(
       "/api/client/relationships/" + relationshipId + "/agreements",
     );
     expect(revokedListResponse.status()).toBe(404);
     const revokedListPayload = await revokedListResponse.text();
-    expect(revokedListPayload.includes("Refreshed draft terms")).toBe(false);
+    expect(revokedListPayload.includes(version3.description)).toBe(false);
+    expect(revokedListPayload.includes("Tailor initiated refinement draft")).toBe(
+      false,
+    );
     expect((await clientPage.request.get(clientFabricSrc!)).status()).toBe(
       404,
     );
@@ -1786,6 +2752,12 @@ test("tailor and client agreement workflow enforces readiness, conflict recovery
         await db.clothingItem.updateMany({
           where: { orderId: { in: [...orderIds] } },
           data: { effectiveAgreementVersionId: null },
+        });
+        await db.agreementAmendment.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
+        });
+        await db.agreementChangeRequest.deleteMany({
+          where: { orderId: { in: [...orderIds] } },
         });
         await db.agreementDecision.deleteMany({
           where: { orderId: { in: [...orderIds] } },

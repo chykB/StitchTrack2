@@ -8,11 +8,16 @@ import {
   handleClientAgreementImageRequest,
   handleClientAgreementRequest,
   handleClientAgreementsRequest,
+  handleClientChangeRequestWithdrawalRequest,
+  handleClientChangeRequestsRequest,
   handleItemAgreementImageRequest,
   handleItemAgreementReadinessRequest,
   handleItemAgreementRequest,
   handleItemAgreementsRequest,
   handleItemAgreementWithdrawalRequest,
+  handleItemAmendmentsRequest,
+  handleItemChangeRequestDeclineRequest,
+  handleItemChangeRequestsRequest,
   type AgreementHttpDependencies,
 } from "./handler.ts";
 
@@ -171,6 +176,72 @@ export function clientAgreementImageRequest(
         agreementVersionId,
         kind,
         variant,
+      )
+    : unavailable();
+}
+
+export function itemChangeRequestsRequest(
+  request: Request,
+  orderId: string,
+  itemId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleItemChangeRequestsRequest(request, resolved, orderId, itemId)
+    : unavailable();
+}
+
+export function itemChangeRequestDeclineRequest(
+  request: Request,
+  orderId: string,
+  itemId: string,
+  requestId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleItemChangeRequestDeclineRequest(
+        request,
+        resolved,
+        orderId,
+        itemId,
+        requestId,
+      )
+    : unavailable();
+}
+
+export function itemAmendmentsRequest(
+  request: Request,
+  orderId: string,
+  itemId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleItemAmendmentsRequest(request, resolved, orderId, itemId)
+    : unavailable();
+}
+
+export function clientChangeRequestsRequest(
+  request: Request,
+  relationshipId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleClientChangeRequestsRequest(request, resolved, relationshipId)
+    : unavailable();
+}
+
+export function clientChangeRequestWithdrawalRequest(
+  request: Request,
+  relationshipId: string,
+  requestId: string,
+) {
+  const resolved = configured();
+  return resolved
+    ? handleClientChangeRequestWithdrawalRequest(
+        request,
+        resolved,
+        relationshipId,
+        requestId,
       )
     : unavailable();
 }

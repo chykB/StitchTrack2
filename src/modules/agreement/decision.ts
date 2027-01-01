@@ -1,15 +1,10 @@
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError } from "../../lib/request.ts";
 import { requireTailorCapability, type VerifiedSessionInput } from "../auth/identity.ts";
-import { requireClientRelationship } from "../client-auth/authorization.ts";
-import {
-  lockClientRelationshipRow,
-  lockUserRow,
-} from "../client-auth/lock.ts";
-import { lockCustomerRow } from "../customer/lock.ts";
 import { requireOrderItem } from "../order/authorization.ts";
 import {
   agreementVersionIdentifier,
+  lockAuthorizedClientRelationship,
   requireClientAgreementScope,
   type AgreementScope,
 } from "./authorization.ts";
@@ -60,6 +55,16 @@ const VERSION_DECISION_SELECT = {
   id: true,
   state: true,
   decision: { select: DECISION_SELECT },
+  amendment: {
+    select: {
+      agreementVersionId: true,
+      baseAgreementVersionId: true,
+      businessId: true,
+      customerId: true,
+      orderId: true,
+      clothingItemId: true,
+    },
+  },
 } as const;
 
 type VersionDecisionRow = Prisma.AgreementVersionGetPayload<{
@@ -76,6 +81,7 @@ type AuthorizedDecision = {
   scope: AgreementScope;
   version: VersionDecisionRow;
   actor: DecisionActor;
+  currentEffectiveAgreementVersionId: string | null;
 };
 
 type ClientDecisionOutcome = "APPROVED" | "REJECTED";
@@ -157,6 +163,7 @@ async function applyDecisionLocked(
     scope: AgreementScope;
     version: VersionDecisionRow;
     actor: DecisionActor;
+    currentEffectiveAgreementVersionId: string | null;
     outcome: AgreementDecisionOutcomeValue;
     reason: string | null;
   },
@@ -180,6 +187,30 @@ async function applyDecisionLocked(
 
   if (version.state !== "SUBMITTED") {
     throw new RequestError(409, "This agreement version has already been decided.");
+  }
+
+  // A fresh approval of an amendment applies only while its stored base is
+  // still the item's effective pointer. Replays above return before this check,
+  // so an earlier decision remains idempotent after later amendments supersede it.
+  if (outcome === "APPROVED") {
+    const amendment = version.amendment ?? null;
+    if (amendment) {
+      const amendmentInScope =
+        amendment.agreementVersionId === version.id &&
+        amendment.businessId === scope.businessId &&
+        amendment.customerId === scope.customerId &&
+        amendment.orderId === scope.orderId &&
+        amendment.clothingItemId === scope.clothingItemId;
+      if (!amendmentInScope) {
+        throw new RequestError(409, "This agreement amendment could not be verified.");
+      }
+      if (input.currentEffectiveAgreementVersionId !== amendment.baseAgreementVersionId) {
+        throw new RequestError(
+          409,
+          "The effective agreement changed while this amendment was awaiting approval. Reload and try again.",
+        );
+      }
+    }
   }
 
   const created = await transaction.agreementDecision.create({
@@ -245,41 +276,11 @@ async function authorizeClientDecisionVersion(
   // Initial read establishes the exact identity and relationship scope so
   // locks can be acquired in the documented order:
   // User -> Customer -> ClientRelationship -> ClothingItem.
-  const initial = await requireClientRelationship(transaction, session, relationshipId);
-
-  const lockedUser = await lockUserRow(transaction, initial.userId);
-  if (!lockedUser || lockedUser.id !== initial.userId) {
-    throw new RequestError(401, "Sign in to continue.");
-  }
-  await lockCustomerRow(
+  const authorized = await lockAuthorizedClientRelationship(
     transaction,
-    initial.relationship.businessId,
-    initial.relationship.customerId,
+    session,
+    relationshipId,
   );
-  const lockedRelationship = await lockClientRelationshipRow(transaction, relationshipId);
-  if (
-    !lockedRelationship ||
-    lockedRelationship.id !== relationshipId ||
-    lockedRelationship.userId !== initial.userId ||
-    lockedRelationship.businessId !== initial.relationship.businessId ||
-    lockedRelationship.customerId !== initial.relationship.customerId
-  ) {
-    throw new RequestError(404, "Relationship not found.");
-  }
-
-  // Revalidate the persisted session, current verified identity/email,
-  // current Terms acceptance and ACTIVE relationship under the locks.
-  const authorized = await requireClientRelationship(transaction, session, relationshipId);
-  if (
-    authorized.userId !== initial.userId ||
-    authorized.email !== initial.email ||
-    authorized.verifiedEmailId !== initial.verifiedEmailId ||
-    authorized.relationship.id !== relationshipId ||
-    authorized.relationship.businessId !== initial.relationship.businessId ||
-    authorized.relationship.customerId !== initial.relationship.customerId
-  ) {
-    throw new RequestError(404, "Relationship not found.");
-  }
 
   const candidate = await transaction.agreementVersion.findFirst({
     where: {
@@ -316,7 +317,7 @@ async function authorizeClientDecisionVersion(
       orderId: scope.orderId,
       customerId: scope.customerId,
     },
-    select: { id: true },
+    select: { id: true, effectiveAgreementVersionId: true },
   });
   if (!lockedItem) throw new RequestError(404, "Clothing item not found.");
 
@@ -340,6 +341,7 @@ async function authorizeClientDecisionVersion(
       actorUserId: authorized.userId,
       clientRelationshipId: authorized.relationship.id,
     },
+    currentEffectiveAgreementVersionId: lockedItem.effectiveAgreementVersionId,
   };
 }
 
@@ -487,7 +489,7 @@ async function authorizeWithdrawalVersion(
       orderId: scope.orderId,
       customerId: scope.customerId,
     },
-    select: { id: true },
+    select: { id: true, effectiveAgreementVersionId: true },
   });
   if (!lockedItem) throw new RequestError(404, "Clothing item not found.");
 
@@ -511,6 +513,7 @@ async function authorizeWithdrawalVersion(
       actorUserId,
       clientRelationshipId: null,
     },
+    currentEffectiveAgreementVersionId: lockedItem.effectiveAgreementVersionId,
   };
 }
 

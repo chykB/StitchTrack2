@@ -4,7 +4,7 @@ import { getDatabase } from "@/lib/db";
 import { RequestError } from "@/lib/request";
 import { getRequestSession } from "@/modules/auth/session";
 import { loadClientPortal } from "@/modules/client-auth/portal";
-import { listClientRelationshipAgreementVersions } from "@/modules/agreement/service";
+import { getClientRelationshipAgreementHistory } from "@/modules/agreement/service";
 import {
   ClientNoAccess,
   ClientPortalUnavailable,
@@ -57,9 +57,9 @@ export default async function ClientRelationshipAgreementsPage({
       );
       if (!relationship) return <ClientAgreementUnavailable />;
 
-      let agreements;
+      let history;
       try {
-        agreements = await listClientRelationshipAgreementVersions(
+        history = await getClientRelationshipAgreementHistory(
           database,
           session,
           relationship.relationshipId,
@@ -85,7 +85,7 @@ export default async function ClientRelationshipAgreementsPage({
             customerName: relationship.customerName,
             authorizedAt: relationship.authorizedAt.toISOString(),
           }}
-          agreements={agreements}
+          history={history}
         />
       );
     }

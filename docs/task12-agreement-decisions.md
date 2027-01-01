@@ -20,8 +20,8 @@ The Task 12A design and the developer-approved policies are:
 - Every submitted version receives at most one final resolution: `APPROVED`,
   `REJECTED`, or `WITHDRAWN`.
 - Rejected or withdrawn agreements may be revised and resubmitted. Resubmission
-  after approval is blocked by application policy until Task 13 introduces
-  amendments.
+  after approval is blocked by application policy; subsequent changes use the
+  Task 13 amendment and change-request workflow, which is now implemented.
 - An approved version automatically becomes the item's effective agreement.
   Earlier versions and decisions remain historically accessible and immutable.
 - Notifications are deferred.
@@ -219,8 +219,10 @@ approved work is:
 - **12F:** guarded integration and desktop/mobile browser verification,
   regression checks for Task 11 behavior, and final Task 12 report.
 
-Notifications, change requests, amendments, payment/delivery effects, and
-provider work remain deferred to their approved later tasks.
+At the Task 12 checkpoint, notifications, change requests, amendments,
+payment/delivery effects, and provider work remained deferred to their approved
+later tasks. Task 13 now implements agreement change requests and amendments;
+notifications, payment/delivery effects, and provider work remain deferred.
 
 ## Final acceptance status
 
@@ -249,4 +251,5 @@ Known non-blocking observations:
 The concurrency test refinement is deferred. Existing
 transaction, concurrency and security coverage remains intact.
 
-Task 13 amendments and notifications remain outside Task 12.
+Task 13 amendments and change requests are now implemented outside Task 12.
+Notifications remain deferred to their approved later task.

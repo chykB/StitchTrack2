@@ -29,6 +29,9 @@ model User {
   clientRelationships    ClientRelationship[]
   clientTermsAcceptances ClientTermsAcceptance[]
   agreementDecisions     AgreementDecision[]
+  agreementChangeRequestsSubmitted AgreementChangeRequest[] @relation("AgreementChangeRequestSubmitter")
+  agreementChangeRequestsResolved  AgreementChangeRequest[] @relation("AgreementChangeRequestResolver")
+  agreementAmendmentsRecorded      AgreementAmendment[]     @relation("AgreementAmendmentRecorder")
 }
 
 model Session {
@@ -152,6 +155,7 @@ model Order {
   imageAssets     ImageAsset[]
   imageOperations ImageUploadOperation[]
   agreementVersions AgreementVersion[]
+  agreementChangeRequests AgreementChangeRequest[]
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @default(now()) @updatedAt
 
@@ -184,6 +188,7 @@ model ClothingItem {
   imageAssets          ImageAsset[]
   imageOperations      ImageUploadOperation[]
   agreementVersions    AgreementVersion[]
+  agreementChangeRequests AgreementChangeRequest[]
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @default(now()) @updatedAt
 
@@ -515,6 +520,7 @@ model ClientRelationship {
   invitation      ClientInvitation        @relation(fields: [invitationId, businessId, customerId, email, userId], references: [id, businessId, customerId, email, acceptedByUserId], onDelete: Restrict, onUpdate: Restrict)
   verifiedEmail   VerifiedEmail           @relation(fields: [verifiedEmailId, userId, email], references: [id, userId, email], onDelete: Restrict, onUpdate: Restrict)
   agreementDecisions AgreementDecision[]
+  agreementChangeRequests AgreementChangeRequest[] @relation("AgreementChangeRequestRelationship")
 
   @@unique([id, businessId, customerId, userId])
   @@index([userId, state])
@@ -562,6 +568,12 @@ enum AgreementDecisionActorType {
   TAILOR
 }
 
+enum AgreementChangeRequestState {
+  OPEN
+  DECLINED
+  WITHDRAWN
+}
+
 // A submitted agreement version for one clothing item. Draft values remain on
 // ClothingItem; this row preserves the exact terms presented for review even if
 // the draft, measurements or current image pointers change later. Application
@@ -592,6 +604,9 @@ model AgreementVersion {
   images               AgreementVersionImage[]
   decision             AgreementDecision?
   effectiveForClothingItems ClothingItem[]     @relation("EffectiveAgreementVersion")
+  effectiveForChangeRequests AgreementChangeRequest[] @relation("AgreementChangeRequestEffectiveVersion")
+  amendment            AgreementAmendment?    @relation("AgreementAmendmentReplacementVersion")
+  amendmentsBasedOn    AgreementAmendment[]    @relation("AgreementAmendmentBaseVersion")
 
   @@unique([clothingItemId, version])
   @@unique([clothingItemId, idempotencyKey])
@@ -652,4 +667,85 @@ model AgreementVersionImage {
   @@unique([agreementVersionId, kind])
   @@index([assetId])
   @@index([businessId, orderId, clothingItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Agreement amendments and change requests (Task 13)
+//
+// Change requests are client-authored requests against one exact effective
+// agreement version. Their stored state records only request-level final
+// actions (OPEN -> DECLINED/WITHDRAWN); proposal and resolution progress is
+// derived from linked immutable AgreementVersion rows. Amendments are append-
+// only links for replacement versions and carry no separate stored state.
+// Application code exposes no update or delete path for request messages,
+// fingerprints, actor evidence or amendment records.
+// ---------------------------------------------------------------------------
+
+// A client request for a change to one clothing item. Only state, resolution
+// fields and resolvedAt may change after insertion. Composite foreign keys bind
+// the request to its exact order, item, effective agreement version, submitter
+// and client relationship. Restrictive foreign keys preserve history.
+model AgreementChangeRequest {
+  id                          String                       @id @default(cuid())
+  businessId                  String
+  customerId                  String
+  orderId                     String
+  clothingItemId              String
+  effectiveAgreementVersionId String
+  message                     String
+  state                       AgreementChangeRequestState @default(OPEN)
+  submittedByUserId           String
+  clientRelationshipId        String
+  resolutionReason            String?
+  resolvedByUserId            String?
+  resolvedAt                  DateTime?
+  idempotencyKey              String
+  requestFingerprint          String
+  createdAt                   DateTime                     @default(now())
+  order                       Order                        @relation(fields: [orderId, customerId, businessId], references: [id, customerId, businessId], onDelete: Restrict, onUpdate: Restrict)
+  clothingItem                ClothingItem                 @relation(fields: [clothingItemId, orderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict)
+  effectiveAgreementVersion   AgreementVersion             @relation("AgreementChangeRequestEffectiveVersion", fields: [effectiveAgreementVersionId, businessId, customerId, orderId, clothingItemId], references: [id, businessId, customerId, orderId, clothingItemId], onDelete: Restrict, onUpdate: Restrict)
+  submittedByUser             User                         @relation("AgreementChangeRequestSubmitter", fields: [submittedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  clientRelationship          ClientRelationship           @relation("AgreementChangeRequestRelationship", fields: [clientRelationshipId, businessId, customerId, submittedByUserId], references: [id, businessId, customerId, userId], onDelete: Restrict, onUpdate: Restrict)
+  resolvedByUser              User?                        @relation("AgreementChangeRequestResolver", fields: [resolvedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  amendments                  AgreementAmendment[]
+
+  @@unique([clothingItemId, idempotencyKey])
+  @@unique([id, businessId, customerId, orderId, clothingItemId])
+  @@index([businessId, customerId, createdAt])
+  @@index([clothingItemId, state])
+  @@index([effectiveAgreementVersionId])
+  @@index([submittedByUserId])
+  @@index([clientRelationshipId])
+  @@index([resolvedByUserId])
+}
+
+// Append-only evidence that one submitted AgreementVersion is a proposed
+// replacement for the base effective version. Amendment state is derived from
+// the replacement version's existing AgreementVersion state and the item's
+// effective pointer; no duplicate stored amendment state exists. A rejected or
+// withdrawn replacement leaves its linked change request open and actionable.
+model AgreementAmendment {
+  id                     String                   @id @default(cuid())
+  businessId             String
+  customerId             String
+  orderId                String
+  clothingItemId         String
+  agreementVersionId     String                   @unique
+  baseAgreementVersionId String
+  changeRequestId        String?
+  reason                 String
+  recordedByUserId       String
+  createdAt              DateTime                 @default(now())
+  agreementVersion       AgreementVersion         @relation("AgreementAmendmentReplacementVersion", fields: [agreementVersionId, businessId, customerId, orderId, clothingItemId], references: [id, businessId, customerId, orderId, clothingItemId], onDelete: Restrict, onUpdate: Restrict)
+  baseAgreementVersion   AgreementVersion         @relation("AgreementAmendmentBaseVersion", fields: [baseAgreementVersionId, businessId, customerId, orderId, clothingItemId], references: [id, businessId, customerId, orderId, clothingItemId], onDelete: Restrict, onUpdate: Restrict)
+  changeRequest          AgreementChangeRequest?  @relation(fields: [changeRequestId, businessId, customerId, orderId, clothingItemId], references: [id, businessId, customerId, orderId, clothingItemId], onDelete: Restrict, onUpdate: Restrict)
+  recordedByUser         User                     @relation("AgreementAmendmentRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([agreementVersionId, businessId, customerId, orderId, clothingItemId])
+  @@index([baseAgreementVersionId])
+  @@index([changeRequestId])
+  @@index([recordedByUserId])
+  @@index([businessId, customerId, createdAt])
+  @@index([clothingItemId, baseAgreementVersionId])
 }

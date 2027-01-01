@@ -52,6 +52,11 @@
   margin-bottom: 0.5rem;
 }
 
+.main h4 {
+  font-size: 0.98rem;
+  margin-bottom: 0.4rem;
+}
+
 .main p {
   margin-bottom: 1rem;
 }
@@ -251,6 +256,37 @@
   margin: 0;
 }
 
+.agreementGroup {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--stitchtrack-color-outline-variant);
+  border-radius: 0.75rem;
+  background: var(--stitchtrack-color-surface);
+  min-width: 0;
+}
+
+.agreementGroup h4 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.agreementGroup > p {
+  margin: 0;
+}
+
+.agreementHistoryList {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.agreementHistoryList li {
+  margin: 0;
+}
+
 .decisionPanel {
   display: grid;
   gap: 1rem;
@@ -260,7 +296,8 @@
 }
 
 .decisionPanel h3,
-.decisionPanel h4 {
+.decisionPanel h4,
+.decisionPanel h5 {
   margin: 0;
   font-size: 1rem;
 }
@@ -279,9 +316,35 @@
   min-width: 0;
 }
 
-.decisionForm h4 {
+.decisionForm h4,
+.decisionForm h5 {
   margin: 0;
   font-size: 0.98rem;
+}
+
+.inlineAction {
+  display: grid;
+  gap: 0.6rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--stitchtrack-color-outline-variant);
+  min-width: 0;
+}
+
+.inlineAction h3,
+.inlineAction h4,
+.inlineAction h5 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.inlineActionForm {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.inlineActionForm .actions {
+  margin: 0;
 }
 
 .skip {

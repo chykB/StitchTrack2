@@ -52,6 +52,15 @@ type VersionState = "SUBMITTED" | "APPROVED" | "REJECTED" | "WITHDRAWN";
 type DecisionOutcome = "APPROVED" | "REJECTED" | "WITHDRAWN";
 type ActorType = "CLIENT" | "TAILOR";
 
+type VersionAmendment = {
+  agreementVersionId: string;
+  baseAgreementVersionId: string;
+  businessId: string;
+  customerId: string;
+  orderId: string;
+  clothingItemId: string;
+};
+
 type VersionRow = {
   id: string;
   businessId: string;
@@ -60,6 +69,7 @@ type VersionRow = {
   clothingItemId: string;
   version: number;
   state: VersionState;
+  amendment?: VersionAmendment | null;
 };
 
 type DecisionRow = {
@@ -276,6 +286,7 @@ function createFixture(options: FixtureOptions = {}) {
           decision:
             state.decisions.find((decision) => decision.agreementVersionId === row.id) ??
             null,
+          amendment: row.amendment ?? null,
         };
       },
       updateMany: async ({
@@ -517,6 +528,69 @@ test("client approval authorizes under User -> Customer -> ClientRelationship ->
     f.state.calls.includes("clothingItem.updateMany"),
     true,
   );
+});
+
+test("amendment approval verifies its stored base under the item lock while replays remain idempotent", async () => {
+  const stale = createFixture();
+  stale.state.versions[0].amendment = {
+    agreementVersionId: "agreement-1",
+    baseAgreementVersionId: "agreement-base",
+    businessId: "business-1",
+    customerId: "customer-1",
+    orderId: "order-1",
+    clothingItemId: "item-1",
+  };
+  stale.state.item!.effectiveAgreementVersionId = "agreement-newer";
+  await assert.rejects(
+    approveAgreementVersion(
+      stale.database as never,
+      clientSession(),
+      "relationship-1",
+      "agreement-1",
+      {},
+    ),
+    status(409),
+  );
+  assert.equal(stale.state.decisions.length, 0);
+  assert.equal(stale.state.versions[0].state, "SUBMITTED");
+  assert.equal(stale.state.item?.effectiveAgreementVersionId, "agreement-newer");
+  assert.equal(stale.state.writes.length, 0);
+
+  const current = createFixture();
+  current.state.versions[0].amendment = {
+    agreementVersionId: "agreement-1",
+    baseAgreementVersionId: "agreement-base",
+    businessId: "business-1",
+    customerId: "customer-1",
+    orderId: "order-1",
+    clothingItemId: "item-1",
+  };
+  current.state.item!.effectiveAgreementVersionId = "agreement-base";
+  const result = await approveAgreementVersion(
+    current.database as never,
+    clientSession(),
+    "relationship-1",
+    "agreement-1",
+    {},
+  );
+  assert.equal(result.outcome, "APPROVED");
+  assert.equal(current.state.versions[0].state, "APPROVED");
+  assert.equal(current.state.item?.effectiveAgreementVersionId, "agreement-1");
+
+  // A later amendment supersedes the pointer, but the original decision replay
+  // returns before the stale-base check and preserves the original result.
+  current.state.item!.effectiveAgreementVersionId = "agreement-later";
+  const replay = await approveAgreementVersion(
+    current.database as never,
+    clientSession(),
+    "relationship-1",
+    "agreement-1",
+    {},
+  );
+  assert.deepEqual(replay, result);
+  assert.equal(current.state.decisions.length, 1);
+  assert.equal(current.state.item?.effectiveAgreementVersionId, "agreement-later");
+  assert.equal(current.state.writes.includes("clothingItem.updateMany"), true);
 });
 
 test("client decisions reject invalid session, identity, Terms, relationship and exact scope without writes", async () => {

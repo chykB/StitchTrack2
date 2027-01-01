@@ -73,11 +73,12 @@ export function AgreementVersionDetails({
   agreement: AgreementVersionProfile;
   imageBaseUrl: string;
   timeZone: string;
-  headingLevel?: "h2" | "h3";
+  headingLevel?: "h2" | "h3" | "h4";
   children?: ReactNode;
 }) {
   const Heading = headingLevel;
-  const Subheading = headingLevel === "h2" ? "h3" : "h4";
+  const Subheading =
+    headingLevel === "h2" ? "h3" : headingLevel === "h3" ? "h4" : "h5";
   const headingId = "agreement-" + agreement.id + "-heading";
   const unit = MEASUREMENT_UNIT_LABELS[agreement.measurement.unit];
   const decision = agreement.decision;
@@ -102,6 +103,29 @@ export function AgreementVersionDetails({
           )}
         </p>
       </header>
+
+      {agreement.amendment && (
+        <section className={styles.section} aria-labelledby={headingId + "-amendment"}>
+          <Subheading id={headingId + "-amendment"}>Amendment details</Subheading>
+          <dl className={styles.termList}>
+            <dt>Amendment reason</dt>
+            <dd className={styles.notes}>{agreement.amendment.reason}</dd>
+            <dt>Base version replaced</dt>
+            <dd>
+              Version {agreement.amendment.baseVersion}
+              {agreement.amendment.baseVersion !== agreement.version
+                ? " (the effective agreement before this proposal)"
+                : ""}
+            </dd>
+            <dt>Client change request</dt>
+            <dd>
+              {agreement.amendment.changeRequestId
+                ? "Linked to a client change request"
+                : "Initiated by the tailor without a linked change request"}
+            </dd>
+          </dl>
+        </section>
+      )}
 
       {decision && (
         <section className={styles.section} aria-labelledby={headingId + "-decision"}>

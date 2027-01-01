@@ -1,13 +1,20 @@
-import type { PrismaClient } from "../../generated/prisma/client.ts";
+import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
 import { RequestError } from "../../lib/request.ts";
 import type { VerifiedSessionInput } from "../auth/identity.ts";
 import {
   requireClientRelationship,
+  type AuthorizedClientRelationship,
   type ClientAuthorizationDatabase,
 } from "../client-auth/authorization.ts";
+import {
+  lockClientRelationshipRow,
+  lockUserRow,
+} from "../client-auth/lock.ts";
+import { lockCustomerRow } from "../customer/lock.ts";
 import { requireOrderItem } from "../order/authorization.ts";
 
 export const AGREEMENT_VERSION_IDENTIFIER = /^[a-zA-Z0-9_-]{1,128}$/;
+export const AGREEMENT_CHANGE_REQUEST_IDENTIFIER = /^[a-zA-Z0-9_-]{1,128}$/;
 const ORDER_ITEM_IDENTIFIER = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export type AgreementScope = {
@@ -30,6 +37,62 @@ export function agreementVersionIdentifier(versionId: string) {
     throw new RequestError(404, "Agreement version not found.");
   }
   return versionId;
+}
+
+export function agreementChangeRequestIdentifier(requestId: string) {
+  if (
+    typeof requestId !== "string" ||
+    !AGREEMENT_CHANGE_REQUEST_IDENTIFIER.test(requestId)
+  ) {
+    throw new RequestError(404, "Change request not found.");
+  }
+  return requestId;
+}
+
+// Client-scoped agreement mutations acquire the documented lock order
+// User -> Customer -> ClientRelationship and revalidate the persisted session,
+// verified identity, current Terms, active relationship and identity binding
+// under those locks. Callers acquire ClothingItem after this returns.
+export async function lockAuthorizedClientRelationship(
+  transaction: Prisma.TransactionClient,
+  session: VerifiedSessionInput,
+  relationshipId: string,
+): Promise<AuthorizedClientRelationship> {
+  const initial = await requireClientRelationship(transaction, session, relationshipId);
+
+  const lockedUser = await lockUserRow(transaction, initial.userId);
+  if (!lockedUser || lockedUser.id !== initial.userId) {
+    throw new RequestError(401, "Sign in to continue.");
+  }
+  await lockCustomerRow(
+    transaction,
+    initial.relationship.businessId,
+    initial.relationship.customerId,
+  );
+  const lockedRelationship = await lockClientRelationshipRow(transaction, relationshipId);
+  if (
+    !lockedRelationship ||
+    lockedRelationship.id !== relationshipId ||
+    lockedRelationship.userId !== initial.userId ||
+    lockedRelationship.businessId !== initial.relationship.businessId ||
+    lockedRelationship.customerId !== initial.relationship.customerId
+  ) {
+    throw new RequestError(404, "Relationship not found.");
+  }
+
+  const authorized = await requireClientRelationship(transaction, session, relationshipId);
+  if (
+    authorized.userId !== initial.userId ||
+    authorized.email !== initial.email ||
+    authorized.verifiedEmailId !== initial.verifiedEmailId ||
+    authorized.relationship.id !== relationshipId ||
+    authorized.relationship.businessId !== initial.relationship.businessId ||
+    authorized.relationship.customerId !== initial.relationship.customerId
+  ) {
+    throw new RequestError(404, "Relationship not found.");
+  }
+
+  return authorized;
 }
 
 function clientOrderIdentifier(orderId: string) {

@@ -265,7 +265,8 @@ export function ClothingItemForm({
             aria-describedby={issues.price ? "order-item-price-error" : "order-item-price-hint"}
           />
           <span className={workspace.muted} id="order-item-price-hint">
-            A positive naira amount with up to two decimal places. Clear the field to remove the proposed price.
+            Enter a positive naira amount with up to two decimal places. This is a draft proposed
+            price only. Clear the field to remove it.
           </span>
           {issues.price && (
             <span className={workspace.errorText} id="order-item-price-error">
@@ -286,7 +287,7 @@ export function ClothingItemForm({
             aria-describedby={issues.deliveryDate ? "order-item-date-error" : "order-item-date-hint"}
           />
           <span className={workspace.muted} id="order-item-date-hint">
-            The calendar date is kept exactly as entered. Clear the field to remove the proposed date.
+            Choose the proposed delivery date. Clear the field to remove the proposed date.
           </span>
           {issues.deliveryDate && (
             <span className={workspace.errorText} id="order-item-date-error">
@@ -317,7 +318,9 @@ export function ClothingItemForm({
             ))}
           </select>
           <span className={workspace.muted} id="order-item-measurement-hint">
-            Choose a saved version for this customer. The saved version is never changed.
+            Choose a saved measurement version for this customer. Saved versions cannot be edited.
+            To change the measurements, record a new version in the customer&apos;s measurement
+            history first.
           </span>
           {issues.measurementVersionId && (
             <span className={workspace.errorText} id="order-item-measurement-error">
